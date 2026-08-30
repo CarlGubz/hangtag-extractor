@@ -1,0 +1,27 @@
+import type { RecordsResponse, UploadResponse } from "./types";
+
+async function handle<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let detail = `Request failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = body.detail;
+    } catch {
+      /* keep default */
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function extractSku(file: File): Promise<UploadResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/extract", { method: "POST", body: form });
+  return handle<UploadResponse>(res);
+}
+
+export async function fetchRecords(): Promise<RecordsResponse> {
+  const res = await fetch("/api/records");
+  return handle<RecordsResponse>(res);
+}

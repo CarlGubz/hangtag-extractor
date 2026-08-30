@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+pydantic-settings
+PyMuPDF
+opencv-python-headless
+numpy
+pytesseract
+Pillow
