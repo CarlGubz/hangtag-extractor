@@ -1,63 +1,34 @@
 # Hangtag SKU Extractor
 
-Upload a hangtag PDF → OCR the **green-highlighted SKU** under the barcode →
-store it → compare it against your reference data sources → validate the
-barcode's segments against business rules.
-
-For the sample tag `U-1205-AGN-0-040L2600-SWD026-0001364`, the app extracts the
-green segment **`040L2600`** and checks it against every CSV in the reference
-folder, and additionally validates:
-
-1. Brand code `U-1205-AGN` (leading segments) appears in the `BRD_CODE` column
-   of `backend/data/pos-masterlist-data-tracker.csv` — this also locates the
-   masterlist row used for checks 2–5.
-2. That row's price is populated (`UPRICE`, e.g. `P850`).
-3. That row's department is populated (`DEP_DESC`, e.g. `Unisex`).
-4. That row's color is populated (`COLOR`, e.g. `Army Green`).
-5. That row's item name is populated (`ITEM NAME`, e.g. `DVL Chibi`).
-6. SKU segment `040L2600` appears in the uploaded file's filename.
-7. Date-code segment `SWD026` appears in the uploaded file's filename.
-
-(The trailing serial number, e.g. `0001364`, isn't checked against anything.)
+Upload a multi-page hangtag PDF (one page per color variant) → scan every
+page's `COLOR` / `DEP_DESC` / `SRP` / `ITEM NAME` / `BRD_CODE` / `SUP_CODE`
+→ cross-check the item name against the filename → validate every field
+against the POS masterlist → store the result.
 
 ```
 hangtag-sku-extractor/
 ├── backend/    FastAPI + PyMuPDF + OpenCV + Tesseract
 │   ├── app/
 │   │   ├── main.py                 API routes
-│   │   ├── ocr.py                  render PDF → find green → OCR the SKU
-│   │   ├── storage.py              SkuRepository interface + CSV backend
-│   │   ├── postgres_repository.py  drop-in PostgreSQL backend (template)
-│   │   ├── comparison.py           match SKUs against reference CSVs
-│   │   ├── barcode_validation.py   validate barcode segments (brand code / filename)
+│   │   ├── page_extraction.py      scan every page of a multi-page hangtag PDF
+│   │   ├── page_validation.py      check a scanned page against the POS masterlist
+│   │   ├── page_storage.py         PageRowRepository + CSV backend
+│   │   ├── barcode_validation.py   MasterlistStore (POS masterlist lookup)
+│   │   ├── date_code.py            filename quarter/month/year -> SKU date code
 │   │   ├── schemas.py / config.py
 │   └── data/
-│       ├── extracted_skus.csv               the "database" (created at runtime)
-│       ├── pos-masterlist-data-tracker.csv  BRD_CODE lookup for brand-code validation
-│       └── reference/*.csv                  your data sources to compare against
+│       ├── page_extractions.csv             multi-page scan results (created at runtime)
+│       ├── pos-masterlist-data-tracker.csv  BRD_CODE lookup for masterlist validation
+│       └── reference/*.csv                  quarter/month/year date-code lookups
 └── frontend/   React + TypeScript + Vite
 ```
-
-## How the SKU is found
-
-1. **Render** the first PDF page to an image (PyMuPDF, 300 DPI).
-2. **Isolate the green highlight** by HSV colour thresholding (OpenCV) and take
-   its bounding box — this is how the app knows *which* part of the code is the
-   SKU rather than reading the whole line.
-3. **Crop + binarise + OCR** that box with Tesseract, restricted to
-   alphanumerics.
-4. The whole under-barcode line is also captured for reference.
-
-> **More accuracy, optionally:** set `HT_PREFER_TEXT_LAYER=true`. If the PDF has
-> a real text layer and the highlight is a green vector rectangle, the app reads
-> the exact glyphs inside it (no OCR error) and only falls back to OCR when
-> needed.
 
 ## Prerequisites
 
 - **Python 3.10+**
 - **Node 18+**
-- **Tesseract OCR** (the engine `pytesseract` calls):
+- **Tesseract OCR** (the engine `pytesseract` calls, for the OCR fallback —
+  see **Multi-page hangtag scan** below):
   - macOS: `brew install tesseract`
   - Ubuntu/Debian: `sudo apt-get install tesseract-ocr`
   - Windows: install from the UB-Mannheim build, then ensure `tesseract.exe`
@@ -83,110 +54,166 @@ npm run dev                              # http://localhost:5173
 ```
 
 The Vite dev server proxies `/api` to the backend, so just open
-<http://localhost:5173> and upload a tag.
+<http://localhost:5173> and scan a tag PDF.
 
-## Reference data (the comparison sources)
+## Multi-page hangtag scan
 
-`backend/data/reference/` is empty by default — the POS masterlist
-(`pos-masterlist-data-tracker.csv`, see **Barcode validation** below) is the
-source of truth now, so the small standalone sample CSVs that used to live
-here were removed. You can still drop additional CSV files in here if you
-want extra SKU-vs-reference-data sources checked (each file is auto-detected
-by a `sku` / `style_code` / `code` … column, first column as a fallback);
-with the folder empty, that comparison's `match_status` will always report
-`unmatched`. After editing files, call `POST /api/references/reload` (or
-restart) to pick up changes.
+Some tag families print `COLOR` / `DEP_DESC` / `SRP` / `ITEM NAME` / the
+barcode line / `SUP_CODE` as real PDF text, one page per color variant — but
+the line order isn't fixed, even within the same tag family. Three real
+layouts observed so far (same 8 logical lines each time — 3 header lines,
+then SRP/ITEM/COLOR/DEP_DESC/barcode in some order):
 
-## Barcode validation (masterlist + filename checks)
+```
+PHP 1,200                    PHP 1,750                    Chamoise
+DVL Mini Clutch Sling        Keanu Tote                    Unisex
+Black                        Black                          U-1248-CMS-0-...-SWD031-...
+U-443-BLK-0-...-SWD031-...   Unisex                          PHP 850
+Unisex                       U-1266-BLK-0-...-SWD027-...     Mara Sleeve
 
-Every upload's full barcode line is split on `-` and checked against business
-rules, in addition to the existing SKU-vs-reference-data comparison:
+(SRP, ITEM, COLOR,           (SRP, ITEM, COLOR,             (COLOR, DEP_DESC,
+ barcode, DEP_DESC)           DEP_DESC, barcode)              barcode, SRP, ITEM)
+```
 
-| Check         | Barcode segment(s) / source                 | Checked against                                        |
-| ------------- | -------------------------------------------- | -------------------------------------------------------- |
-| Brand code    | leading segments 1–3, e.g. `U-1205-AGN`      | `BRD_CODE` column of `pos-masterlist-data-tracker.csv`  |
-| Price         | the matched masterlist row                   | `UPRICE` is populated, e.g. `P850`                       |
-| Department    | the matched masterlist row                   | `DEP_DESC` is populated, e.g. `Unisex`                   |
-| Color         | the matched masterlist row                   | `COLOR` is populated, e.g. `Army Green`                  |
-| Item name     | the matched masterlist row                   | `ITEM NAME` is populated, e.g. `DVL Chibi`                |
-| SKU segment   | segment 5, e.g. `040L2600`                   | the uploaded file's filename                              |
-| Date code     | segment 6, e.g. `SWD026`                     | the uploaded file's filename                              |
+So `POST /api/extract-pages` (`page_extraction.py`) doesn't rely on a fixed
+line offset from the barcode line — instead it uses two anchors that both
+regexes find regardless of position, and reads everything else relative to
+*them*:
 
-The trailing serial-number segment (e.g. `0001364`) isn't checked against
-anything.
+| Field       | How it's read                                                              |
+| ----------- | ---------------------------------------------------------------------------- |
+| BRD_CODE    | leading segments of the barcode line before the SKU segment, e.g. `U-443-BLK-0` |
+| SUP_CODE    | barcode line segment `date_code_segment_index`, e.g. `SWD031`               |
+| Item name   | the line immediately after the SRP line (`PHP <amount>`) — true in all three layouts above, even the third where SRP sits near the *end* |
+| DEP_DESC    | whichever line next to the barcode line (before *or* after) isn't already the SRP/item/color line |
+| Color       | first tried as the line right after item name (works for the first two layouts); when that's out of range, instead the line right *before* whichever of {barcode line, DEP_DESC line} comes first — true in all three layouts, since color always immediately precedes that pair |
 
-The masterlist's `BRD_CODE` values are usually a few segments longer than the
-brand code (e.g. `U-1205-AGN-0`), so the brand-code check matches on the
-*leading* segments, not full equality — and that match is what locates the
-row used for the price/department/color/item-name checks (there's nothing on
-the tag itself to OCR those against, since this tag family has no PDF text
-layer, so they're surfaced from — and checked for completeness in — that
-masterlist row). All segment positions and column names are configurable —
-see **Tuning** below.
+If none of that resolves a field (e.g. no SRP line at all — some layout not
+yet seen), the configured line offsets (`page_item_name_line_offset` etc.)
+are used as a last-resort fallback. A page with a real text layer but no
+barcode-shaped line in it (e.g. a cover page) is skipped rather than
+producing an empty row — but a page with **no text layer at all** (a
+genuinely scanned or rasterized tag, as opposed to one authored with real
+PDF text) falls back to **Tesseract OCR of the whole page**: it's rendered
+to an image and OCR'd in full, with the OCR'd text run through the exact
+same line-parsing logic above. Each row's `method` says which path it came
+from (`"text-layer"` or `"ocr"`) — tune `HT_PAGE_OCR_PSM` if that layout
+needs different Tesseract segmentation than the default (a single block of
+text).
 
-The result of these checks (`UploadResponse.validation`) is shown in the UI as
-a pass/fail checklist and persisted per-record as `brand_code`,
-`validation_status` (`passed` / `failed` / `not_checked`), and
-`validation_issues`.
+### Filename date-code conversion
+
+A hangtag's filename encodes the SKU segment's date code as a quarter/
+month/year triple instead of spelling it out, e.g.
+`Q4_Dec_2026_DVL Mini Clutch Sling_Suntaya.pdf` for SKU segment `040L2600`.
+`date_code.py` (`DateCodeStore`):
+
+1. Pulls the quarter (`Q4`), month (`Dec`) and year (`2026`) tokens out of
+   the filename.
+2. Looks each one up in its reference CSV in `backend/data/reference/` —
+   `QuarterNum` → `QuarterSKU` (`Q4` → `04`), `Month` → `POMonth` (`Dec` →
+   `0L`), `Year` → `YearSKU` (`2026` → `2600`) — and concatenates the
+   result: `04` + `0L` + `2600` = `040L2600`.
+3. Compares that derived code against each page's SKU segment — surfaced as
+   `filename_date_code` / `filename_date_code_match` on the validation
+   result, e.g. a file named `Q1_...` whose barcode actually encodes `04`
+   (Q4) fails this check, which is exactly the kind of filename/tag
+   mismatch it's meant to catch.
+
+The reference CSVs are auto-detected by header (not filename), so any CSV in
+`backend/data/reference/` with `QuarterNum`/`QuarterSKU`, `Month`/`POMonth`,
+or `Year`/`YearSKU` columns is picked up — the sample files are
+`SWD-Hangtag Format-Qtr.csv`, `-Mth.csv`, `-Year.csv`. Edit them and call
+`POST /api/masterlist/reload` (or restart) to pick up changes.
+
+### Filename item-name cross-check
+
+The filename itself (`Q4_Dec_2026_<Item Name>_<Supplier>.pdf`) carries its
+own copy of the item name. A typo baked into the tag's own PDF text (e.g.
+"Mara Sleeve" for what's actually "Marta Sleeve") reads back the same wrong
+value every time no matter how carefully it's read, so it's cross-checked
+against an independent source: if the filename's item name doesn't tally
+with what was scanned off the tag (same whole-word-prefix comparison as the
+masterlist check below), **the filename's version wins** — the tag's value
+is replaced, and the correction is recorded in that row's `warnings` (never
+applied silently), e.g. `"Item name mismatch: the tag reads 'Mara Sleeve',
+the filename says 'Marta Sleeve' — used the filename's."` A filename that
+doesn't match the `Q#_Month_YYYY_...` convention skips this check rather
+than guessing.
+
+### POS masterlist validation
+
+Each row is checked against the POS masterlist (`page_validation.py`):
+BRD_CODE locates the row (leading segments of the barcode line, matched
+against the masterlist's `BRD_CODE` column — its values are usually a few
+segments longer, so this matches on the *leading* segments, not full
+equality), then that row's `COLOR` / `DEP_DESC` / `UPRICE` / `SUP_CODE` are
+compared for an exact (case-insensitive / numeric) match — the tag's
+printed price (still labeled `SRP`, since that's what's printed on the tag)
+is checked against the masterlist's **`UPRICE`** column rather than its own
+`SRP` column, since those two can genuinely differ per row (e.g. a bundle
+price) and `UPRICE` is what's actually charged. Unicode ligatures are
+normalized first, so a PDF glyph like "Aﬀogato" still matches masterlist
+"Affogato" — and `ITEM NAME` for a case-insensitive **whole-word prefix**
+match either way (masterlist names sometimes carry a trailing suffix the
+tag doesn't print, e.g. tag "DVL Mini Clutch Sling" vs. masterlist "DVL
+Mini Clutch Sling Bag" — the tag's name is a whole-word prefix of the
+masterlist's). This is deliberately *not* plain substring containment: tag
+"Keanu Tote" must not match masterlist "Mini Keanu Tote" just because it
+appears inside it — that's a different, unrelated product (a Mini variant
+with its own BRD_CODE), and a tag whose BRD_CODE points at it instead is
+exactly the kind of wrong-code case this check exists to catch.
+
+`COLOR` / `DEP_DESC` / `SRP` / `SUP_CODE` are blamed only on their own cell
+(`color_match` etc.) — a mismatch there doesn't affect `brand_code_matched`.
+`ITEM NAME` is different: `BRD_CODE` is the unique identifier `ITEM NAME`
+hangs off of in the masterlist, so a code that's found but maps to the
+wrong item name is still a bad code (wrong/mistyped `BRD_CODE`), not just a
+bad name — an item-name mismatch turns *both* the `ITEM NAME` cell red
+(`item_name_match`) *and* the `BRD_CODE` cell red (folded into
+`brand_code_matched`, alongside "not found in the masterlist at all"). Each
+page's SKU segment is also checked against the filename's date code (see
+above).
+
+Results are persisted to `backend/data/page_extractions.csv`, whose first
+six columns are exactly `COLOR | DEP_DESC | SRP | ITEM NAME | BRD_CODE |
+SUP_CODE`; the rest carry traceability (source file, page number, per-field
+match outcome including the filename date-code check, issues).
+`GET /api/page-extractions` lists everything stored so far (newest first),
+shown in the UI as a persistent history table below the scan panel.
 
 ## API
 
 | Method | Path                     | Purpose                                          |
 | ------ | ------------------------ | ------------------------------------------------- |
-| POST   | `/api/extract`           | Upload a PDF → extract, compare, validate, store |
-| GET    | `/api/records`           | List stored extractions (newest first)           |
-| GET    | `/api/references`        | List loaded reference sources                    |
-| POST   | `/api/references/reload` | Re-scan the reference directory                  |
+| POST   | `/api/extract-pages`     | Upload a multi-page PDF → scan every page, validate, store |
+| GET    | `/api/page-extractions`  | List stored multi-page scan results (newest first) |
 | GET    | `/api/masterlist`        | POS masterlist status (brand codes loaded)       |
-| POST   | `/api/masterlist/reload` | Re-scan the POS masterlist CSV                   |
+| POST   | `/api/masterlist/reload` | Re-scan the POS masterlist CSV and the quarter/month/year date-code reference CSVs |
 | GET    | `/api/health`            | Liveness probe                                   |
-
-## Switching CSV → PostgreSQL later
-
-Storage sits behind the `SkuRepository` interface, so the migration is a
-one-line swap:
-
-```bash
-pip install sqlalchemy psycopg2-binary
-export DATABASE_URL=postgresql+psycopg2://user:pass@localhost/hangtags
-```
-
-In `backend/app/main.py` replace:
-
-```python
-repository = CsvSkuRepository(settings.extracted_csv)
-```
-
-with:
-
-```python
-import os
-from .postgres_repository import PostgresSkuRepository
-repository = PostgresSkuRepository(os.environ["DATABASE_URL"])
-```
-
-Nothing else changes — `postgres_repository.py` already implements the same
-`add` / `list` / `find_by_sku` methods.
 
 ## Tuning
 
 Everything is configurable via env vars (prefix `HT_`) — see
 `backend/.env.example`. The most useful:
 
-- `HT_DPI` — render resolution; raise to 400 for tiny type.
-- `HT_GREEN_HSV_LOWER` / `HT_GREEN_HSV_UPPER` — widen if your highlight colour
-  differs from the sample lime green.
-- `HT_SKU_REGEX` — enforce a SKU format and flag mismatches.
-- `HT_PREFER_TEXT_LAYER` — exact text-layer extraction when available.
+- `HT_DPI` — render resolution for the OCR fallback; raise to 400 for tiny type.
 - `HT_POS_MASTERLIST_CSV` — path to the BRD_CODE lookup file (default
   `backend/data/pos-masterlist-data-tracker.csv`).
 - `HT_BRD_CODE_COLUMNS` / `HT_UPRICE_COLUMNS` / `HT_DEPARTMENT_COLUMNS` /
-  `HT_COLOR_COLUMNS` / `HT_ITEM_NAME_COLUMNS` — column names accepted for
-  each looked-up field (first hit wins).
+  `HT_COLOR_COLUMNS` / `HT_ITEM_NAME_COLUMNS` / `HT_SUP_CODE_COLUMNS` —
+  masterlist column names accepted for each looked-up field (first hit
+  wins).
 - `HT_BRAND_CODE_SEGMENT_COUNT` — how many leading barcode segments form the
   brand code (default 3).
-- `HT_DATE_CODE_SEGMENT_INDEX` — which segment is the date code checked
-  against the filename (default 6).
+- `HT_DATE_CODE_SEGMENT_INDEX` — which barcode segment is SUP_CODE (default 6).
+- `HT_PAGE_ITEM_NAME_LINE_OFFSET` / `HT_PAGE_COLOR_LINE_OFFSET` /
+  `HT_PAGE_DEP_DESC_LINE_OFFSET` — where the item name / color / department
+  lines sit relative to the barcode line (defaults -2 / -1 / +1), used only
+  as a fallback when the SRP-line anchor isn't found.
+- `HT_PAGE_OCR_PSM` — Tesseract page-segmentation mode for the OCR fallback
+  (pages with no PDF text layer at all; default 6, "a single uniform block
+  of text").
 
 ## Docker (backend)
 
@@ -197,3 +224,33 @@ cd backend
 docker build -t hangtag-backend .
 docker run -p 8000:8000 -v "$PWD/data:/app/data" hangtag-backend
 ```
+
+
+
+## Additionals
+
+# Sample of actual file to be uploaded
+
+Q4_Dec_2026_DVL Mini Clutch Sling_Suntaya
+
+# Method for Filename Check vs SKU — ✅ implemented, see **Filename date-code
+# conversion** above (`backend/app/date_code.py`)
+- Get the Q4_Dec_2026 on the filename
+- Compare it with the actual SKU on the images
+- Convert 'Q4_Dec_2026' into this format '040L2600' (Q4Dec2026) using the csv files for month year and quarter as reference
+
+# New Method for checking other details — ✅ implemented, see **Multi-page
+# hangtag scan** above (`backend/app/page_extraction.py` /
+# `page_validation.py` / `page_storage.py`, `POST /api/extract-pages`)
+- Scan all the PDF pages into separate rows of data. Data below is an example of one of the pages of hangtag PDF
+COLOR (ex. Black)
+DEP_DESC  (ex. Unisex)
+UPRICE (ex. PHP 1,200)
+ITEM NAME (ex. DVL Mini Clutch Sling)
+BRD_CODE (ex. U-443-BLK-0) - also corresponds to the whole barcode
+SUP_CODE (ex. SWD031)
+- The resulting CSV should be
+COLOR| DEP_DESC | SRP | ITEM NAME | BRD_CODE | SUP_CODE
+Black | Unisex | 1,200 | DVL Mini Clutch Sling | U-443-BLK-0 | SWD031
+
+- Then check it with POS Masterlist

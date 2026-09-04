@@ -53,22 +53,7 @@ body {
   color: var(--ink-soft);
   margin-bottom: 4px;
 }
-.sources {
-  text-align: right;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--ink-soft);
-  line-height: 1.5;
-}
-.sources b { color: var(--ink); }
-
 /* ---- Cards ---------------------------------------------------------- */
-.grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  align-items: start;
-}
 .card {
   background: var(--card);
   border: 1px solid var(--line);
@@ -136,41 +121,7 @@ body {
   border-radius: 0 6px 6px 0;
 }
 
-/* ---- Result --------------------------------------------------------- */
 .result-empty { color: var(--ink-soft); font-size: 14px; }
-
-.sku-hero { margin-bottom: 18px; }
-.sku-label {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  margin-bottom: 8px;
-}
-/* The SKU is shown exactly like it appears on the tag: mono text on the
-   green highlight — the result echoes the input. */
-.sku-value {
-  display: inline-block;
-  font-family: var(--mono);
-  font-size: 30px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 4px 12px;
-  background: var(--highlight);
-  border-radius: 4px;
-}
-.sku-value.none {
-  background: #f1eeea;
-  color: var(--ink-soft);
-  font-size: 18px;
-  font-weight: 500;
-}
-
-.kv { display: flex; flex-direction: column; gap: 10px; margin: 18px 0; }
-.kv-row { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; }
-.kv-row .k { color: var(--ink-soft); }
-.kv-row .v { font-family: var(--mono); text-align: right; word-break: break-all; }
 
 .badge {
   display: inline-flex;
@@ -189,79 +140,29 @@ body {
 .badge.no_sku, .badge.not_checked { background: #f4f0e6; color: var(--amber); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 
-/* ---- Barcode validation checklist ------------------------------------ */
-.checklist {
-  margin-top: 18px;
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
-}
-.checklist-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-.checklist-head .cap {
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--ink-soft);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-.check-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  padding: 6px 0;
-}
-.check-icon {
-  width: 16px;
-  flex: none;
-  text-align: center;
-  font-weight: 700;
-}
-.check-row.ok .check-icon { color: var(--accent); }
-.check-row.bad .check-icon { color: var(--danger); }
-.check-label { color: var(--ink-soft); flex: 1; }
-.check-value { font-family: var(--mono); text-align: right; word-break: break-all; }
-
-.crop-preview {
-  margin-top: 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px;
-  background: #fafbf9;
-}
-.crop-preview img { display: block; max-width: 100%; image-rendering: crisp-edges; }
-.crop-preview .cap {
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--ink-soft);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-}
-
-.match-detail {
-  margin-top: 14px;
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
-}
-.match-detail .src {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--accent);
-  margin-bottom: 4px;
-}
-.match-detail .fields { font-size: 12px; color: var(--ink-soft); }
-
 .warn {
   margin-top: 12px;
   font-size: 12px;
   color: var(--amber);
   font-family: var(--mono);
 }
+
+/* ---- Multi-page scan -------------------------------------------------- */
+.multipage { margin-top: 20px; }
+.mp-result { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.mp-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  margin-bottom: 12px;
+}
+.mp-summary .mono { font-family: var(--mono); color: var(--ink); }
+.mp-table-wrap { overflow-x: auto; }
+.mp-bad { color: var(--danger); }
+.mp-issues { margin-top: 14px; }
 
 /* ---- Records table -------------------------------------------------- */
 .records { margin-top: 32px; }
@@ -301,9 +202,7 @@ tbody tr:hover { background: #fbfcfa; }
 .empty-row { color: var(--ink-soft); text-align: center; padding: 28px; font-size: 13px; }
 
 @media (max-width: 760px) {
-  .grid { grid-template-columns: 1fr; }
   .masthead { flex-direction: column; align-items: flex-start; }
-  .sources { text-align: left; }
   .hide-sm { display: none; }
 }
 

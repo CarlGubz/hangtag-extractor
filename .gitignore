@@ -7,6 +7,7 @@ venv/
 
 # Data written at runtime
 backend/data/extracted_skus.csv
+backend/data/page_extractions.csv
 
 # Node
 node_modules/

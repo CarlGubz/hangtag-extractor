@@ -1,44 +1,24 @@
 import { useEffect, useState } from "react";
-import UploadPanel from "./components/UploadPanel";
-import ResultPanel from "./components/ResultPanel";
-import RecordsTable from "./components/RecordsTable";
-import { extractSku, fetchRecords } from "./api";
-import type { SkuRecord, UploadResponse } from "./types";
+import MultiPagePanel from "./components/MultiPagePanel";
+import PageRecordsTable from "./components/PageRecordsTable";
+import { fetchPageExtractions } from "./api";
+import type { PageExtractionCsvRow } from "./types";
 
 export default function App() {
-  const [result, setResult] = useState<UploadResponse | null>(null);
-  const [records, setRecords] = useState<SkuRecord[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [pageRecords, setPageRecords] = useState<PageExtractionCsvRow[]>([]);
 
-  async function loadRecords() {
+  async function loadPageRecords() {
     try {
-      const res = await fetchRecords();
-      setRecords(res.records);
+      const res = await fetchPageExtractions();
+      setPageRecords(res.records);
     } catch {
       /* table just stays as-is on a transient error */
     }
   }
 
   useEffect(() => {
-    loadRecords();
+    loadPageRecords();
   }, []);
-
-  async function handleExtract(file: File) {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await extractSku(file);
-      setResult(res);
-      await loadRecords();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const sources = result?.comparison.sources_checked ?? [];
 
   return (
     <div className="app">
@@ -47,19 +27,11 @@ export default function App() {
           <div className="eyebrow">Product Ops · SKU capture</div>
           <h1>Hangtag SKU Extractor</h1>
         </div>
-        <div className="sources">
-          reference sources
-          <br />
-          <b>{sources.length > 0 ? sources.join(" · ") : "loaded on first upload"}</b>
-        </div>
       </header>
 
-      <div className="grid">
-        <UploadPanel onExtract={handleExtract} busy={busy} error={error} />
-        <ResultPanel result={result} />
-      </div>
+      <MultiPagePanel onScanned={loadPageRecords} />
 
-      <RecordsTable records={records} onRefresh={loadRecords} />
+      <PageRecordsTable records={pageRecords} onRefresh={loadPageRecords} />
     </div>
   );
 }

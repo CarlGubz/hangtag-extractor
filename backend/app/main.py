@@ -2,12 +2,14 @@
 
 Endpoints
 ---------
-POST /api/extract      Upload a hangtag PDF -> extract SKU, compare, validate, store.
-GET  /api/records      List everything stored so far.
-GET  /api/references   List reference data sources currently loaded.
-POST /api/references/reload  Re-scan the reference directory.
+POST /api/extract-pages Upload a multi-page hangtag PDF (one page per color
+                        variant, text-layer tag families) -> scan every page
+                        into a COLOR/DEP_DESC/SRP/ITEM NAME/BRD_CODE/SUP_CODE
+                        row, check each against the POS masterlist, store.
+GET  /api/page-extractions  List everything stored by /api/extract-pages.
 GET  /api/masterlist    POS masterlist status (brand-code prefixes loaded).
-POST /api/masterlist/reload  Re-scan the POS masterlist CSV.
+POST /api/masterlist/reload  Re-scan the POS masterlist CSV and the
+                        quarter/month/year date-code reference CSVs.
 GET  /api/health       Liveness probe.
 """
 from __future__ import annotations
@@ -17,17 +19,13 @@ import logging
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from .barcode_validation import MasterlistStore, validate_barcode
-from .comparison import ReferenceStore
+from .barcode_validation import MasterlistStore
 from .config import settings
-from .ocr import extract_sku
-from .schemas import (
-    RecordsResponse,
-    ReferencesResponse,
-    SkuRecord,
-    UploadResponse,
-)
-from .storage import CsvSkuRepository
+from .date_code import DateCodeStore
+from .page_extraction import extract_pages
+from .page_storage import PageRowRepository
+from .page_validation import validate_page_row
+from .schemas import MultiPageExtractionResponse, PageExtractionRow
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("hangtag")
@@ -41,32 +39,28 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Dependencies (swap CsvSkuRepository for a Postgres one later — same interface).
-repository = CsvSkuRepository(settings.extracted_csv)
-references = ReferenceStore(settings.reference_dir, settings.reference_sku_columns)
+# Dependencies.
+date_codes = DateCodeStore(settings.reference_dir)
 masterlist = MasterlistStore(
     settings.pos_masterlist_csv,
     settings.brd_code_columns,
     settings.brand_code_segment_count,
     settings.sku_segment_separator,
-    uprice_columns=settings.uprice_columns,
-    department_columns=settings.department_columns,
-    color_columns=settings.color_columns,
-    item_name_columns=settings.item_name_columns,
 )
+page_repository = PageRowRepository(settings.page_extractions_csv)
 
 
 @app.get("/api/health")
 def health() -> dict:
     return {
         "status": "ok",
-        "reference_sources": references.sources(),
         "masterlist_brand_codes": masterlist.loaded_count(),
+        "date_code_reference_loaded": date_codes.loaded(),
     }
 
 
-@app.post("/api/extract", response_model=UploadResponse)
-async def extract(file: UploadFile = File(...)) -> UploadResponse:
+@app.post("/api/extract-pages", response_model=MultiPageExtractionResponse)
+async def extract_pages_endpoint(file: UploadFile = File(...)) -> MultiPageExtractionResponse:
     filename = file.filename or "upload.pdf"
     if not filename.lower().endswith(".pdf") and file.content_type != "application/pdf":
         raise HTTPException(status_code=400, detail="Please upload a PDF file.")
@@ -76,82 +70,34 @@ async def extract(file: UploadFile = File(...)) -> UploadResponse:
         raise HTTPException(status_code=400, detail="The uploaded file is empty.")
 
     try:
-        extraction = extract_sku(pdf_bytes)
-    except Exception as exc:  # rendering / OCR failure
-        logger.exception("Extraction failed for %s", filename)
+        page_rows, pages_total, warnings = extract_pages(pdf_bytes, filename)
+    except Exception as exc:  # PDF parsing failure
+        logger.exception("Multi-page extraction failed for %s", filename)
         raise HTTPException(status_code=422, detail=f"Could not process the PDF: {exc}") from exc
 
-    comparison = references.compare(extraction.sku)
-    validation = validate_barcode(
-        extraction.full_line,
-        filename,
-        masterlist,
-        sku_segment_index=settings.sku_segment_index,
-        date_code_segment_index=settings.date_code_segment_index,
-        brand_code_segment_count=settings.brand_code_segment_count,
-        separator=settings.sku_segment_separator,
+    filename_code = date_codes.code_from_filename(filename)
+
+    rows: list[PageExtractionRow] = []
+    for page_row in page_rows:
+        validation = validate_page_row(page_row, masterlist, filename_code)
+        page_repository.add(page_row, validation, filename)
+        rows.append(PageExtractionRow(row=page_row, validation=validation))
+
+    return MultiPageExtractionResponse(
+        source_filename=filename,
+        filename_date_code=filename_code,
+        pages_total=pages_total,
+        pages_scanned=len(rows),
+        rows=rows,
+        all_rows_passed=bool(rows) and all(r.validation.all_checks_passed for r in rows),
+        warnings=warnings,
     )
 
-    # "Reference data" now spans two things: any CSVs dropped in
-    # backend/data/reference/ (comparison.matched, empty by default) *and*
-    # the POS masterlist. The masterlist only counts as a match if *every*
-    # barcode check passes (brand code, price/department/color/item name
-    # populated, SKU + date code in the filename) — finding the brand code
-    # alone isn't enough to call it "in reference data".
-    matched_sources = {m.source for m in comparison.matches}
-    if validation.all_checks_passed:
-        matched_sources.add(masterlist.csv_path.name)
-    comparison.sources_checked = sorted(set(comparison.sources_checked) | {masterlist.csv_path.name})
 
-    if not extraction.sku:
-        match_status = "no_sku"
-    elif comparison.matched or validation.all_checks_passed:
-        match_status = "matched"
-    else:
-        match_status = "unmatched"
-
-    if not extraction.full_line:
-        validation_status = "not_checked"
-    elif validation.all_checks_passed:
-        validation_status = "passed"
-    else:
-        validation_status = "failed"
-
-    record = repository.add(
-        SkuRecord(
-            sku=extraction.sku,
-            full_line=extraction.full_line,
-            source_filename=filename,
-            method=extraction.method,
-            confidence=extraction.confidence,
-            match_status=match_status,
-            matched_sources=sorted(matched_sources),
-            brand_code=validation.brand_code,
-            validation_status=validation_status,
-            validation_issues=validation.issues,
-        )
-    )
-
-    return UploadResponse(extraction=extraction, comparison=comparison, validation=validation, record=record)
-
-
-@app.get("/api/records", response_model=RecordsResponse)
-def records() -> RecordsResponse:
-    items = list(reversed(repository.list()))  # newest first
-    return RecordsResponse(count=len(items), records=items)
-
-
-@app.get("/api/references", response_model=ReferencesResponse)
-def list_references() -> ReferencesResponse:
-    sources = references.sources()
-    return ReferencesResponse(count=len(sources), sources=sources)
-
-
-@app.post("/api/references/reload", response_model=ReferencesResponse)
-def reload_references() -> ReferencesResponse:
-    references.reload()
-    sources = references.sources()
-    return ReferencesResponse(count=len(sources), sources=sources)
+@app.get("/api/page-extractions")
+def list_page_extractions() -> dict:
+    items = list(reversed(page_repository.list()))  # newest first
+    return {"count": len(items), "records": items}
 
 
 @app.get("/api/masterlist")
@@ -162,4 +108,9 @@ def masterlist_status() -> dict:
 @app.post("/api/masterlist/reload")
 def reload_masterlist() -> dict:
     masterlist.reload()
-    return {"source": settings.pos_masterlist_csv.name, "brand_codes_loaded": masterlist.loaded_count()}
+    date_codes.reload()  # same reference_dir holds the quarter/month/year CSVs
+    return {
+        "source": settings.pos_masterlist_csv.name,
+        "brand_codes_loaded": masterlist.loaded_count(),
+        "date_code_reference_loaded": date_codes.loaded(),
+    }
