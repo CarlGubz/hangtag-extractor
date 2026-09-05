@@ -6,7 +6,16 @@
     "moduleResolution": "bundler",
     "allowSyntheticDefaultImports": true,
     "strict": true,
-    "noEmit": true
+    // A composite project (required so tsconfig.json can reference it) can't
+    // disable emit outright — but it also mustn't emit into this directory:
+    // "vite.config.js" would then sit next to vite.config.ts, and Vite's own
+    // config resolution checks the .js file *first* (see vite's
+    // DEFAULT_CONFIG_FILES), so it would silently load the stale compiled
+    // output instead of the real source on every future edit. Redirect the
+    // build's output (and its .tsbuildinfo cache) well away from any path
+    // Vite or the app itself would ever read from.
+    "outDir": "node_modules/.tsc-out/node",
+    "tsBuildInfoFile": "node_modules/.tsc-out/node.tsbuildinfo"
   },
   "include": ["vite.config.ts"]
 }

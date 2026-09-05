@@ -12,4 +12,5 @@ backend/data/page_extractions.csv
 # Node
 node_modules/
 dist/
+*.tsbuildinfo
 
