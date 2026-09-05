@@ -418,22 +418,35 @@ Open [`.do/app.yaml`](.do/app.yaml) and replace both
 `your-github-username/hangtag-extractor` placeholders with your actual
 `<owner>/<repo>`. Adjust `region` if you'd rather not deploy to `nyc`.
 
-### 3. Create the app
+### 3. Create the app — with `doctl`, not the web console's GitHub wizard
 
-Either through the web console — **Create -> Apps -> GitHub** (authorize
-DigitalOcean's GitHub app if you haven't already), pick the repo, and when
-it offers to auto-detect components, choose **"Edit Your App Spec"** and
-paste in `.do/app.yaml`'s contents instead — or via `doctl`:
+**The plain "Create App" → GitHub wizard in the web console can't be used
+here.** It only auto-detects components by scanning the *repo root* for a
+`package.json` / `requirements.txt` / `Dockerfile` — this repo has neither
+at the root (they're in `frontend/` and `backend/`), and the console has no
+screen to paste or upload a custom spec instead, so it fails with **"No
+components detected."** That's expected for this layout, not a
+misconfiguration — the fix is to create the app from `.do/app.yaml`
+directly via `doctl` (or the API), which skips auto-detection entirely:
 
 ```bash
+# Install doctl first if you haven't: https://docs.digitalocean.com/reference/doctl/how-to/install/
 doctl auth init                              # one-time, needs a DO API token
 doctl apps create --spec .do/app.yaml
 ```
 
+If that fails with a permissions/access error on the repo instead ("make
+sure we have permission to read your repo"), it means the DigitalOcean
+GitHub App isn't authorized for it — go to
+[github.com/settings/installations](https://github.com/settings/installations),
+find "DigitalOcean App Platform", and either give it access to all repos or
+add this one explicitly (private repos need to be added by name).
+
 The first build takes a few minutes (the backend's Docker build installs
-Tesseract). Once it's live, `doctl apps list` (or the console) shows the
-app's `ondigitalocean.app` URL — visit `<that-url>/api/health`, which
-should return `{"status":"ok",...}`, then the URL itself for the app.
+Tesseract). Once it's live, `doctl apps list` (or the app's page in the
+console — it exists now, just wasn't how you created it) shows its
+`ondigitalocean.app` URL — visit `<that-url>/api/health`, which should
+return `{"status":"ok",...}`, then the URL itself for the app.
 
 ### 4. Custom domain (optional)
 
@@ -480,3 +493,7 @@ COLOR| DEP_DESC | SRP | ITEM NAME | BRD_CODE | SUP_CODE
 Black | Unisex | 1,200 | DVL Mini Clutch Sling | U-443-BLK-0 | SWD031
 
 - Then check it with POS Masterlist
+
+
+User Email            Team       Droplet Limit    Email Verified    User UUID                               Status
+carlgubz@gmail.com    My Team    10               true              26539c89-4526-4848-9e8b-1410f84814b8    active

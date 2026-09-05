@@ -8,13 +8,16 @@
 #                                        since it needs the tesseract-ocr apt
 #                                        package a buildpack can't install)
 #
-# Before deploying, edit the two `github.repo` placeholders below to your
-# GitHub "<owner>/<repo>" — see the "Deploying on DigitalOcean App Platform"
-# section in README.md for the full walkthrough, including the important
-# caveat about this platform's ephemeral filesystem.
+# Both `github.repo` values below must match (same repo, two components) —
+# see the "Deploying on DigitalOcean App Platform" section in README.md for
+# the full walkthrough, including the important caveat about this
+# platform's ephemeral filesystem.
 #
-# Deploy with the DigitalOcean web console ("Create App" -> "From Spec",
-# or paste this file's contents in) or via doctl:
+# The web console's plain "Create App" -> GitHub wizard can't deploy this:
+# it only auto-detects components by scanning the *repo root*, this repo
+# has none there (they're in frontend/ and backend/), and the console has
+# no screen to paste a custom spec instead — it'll fail with "No components
+# detected." Create the app straight from this file with doctl instead:
 #   doctl apps create --spec .do/app.yaml
 # To push a spec change to an app that already exists:
 #   doctl apps update <app-id> --spec .do/app.yaml
@@ -36,7 +39,7 @@ services:
         # "/api/...", so a stripped request 404s. Keep it as-is.
         preserve_path_prefix: true
     github:
-      repo: your-github-username/hangtag-extractor
+      repo: CarlGubz/hangtag-extractor
       branch: main
       deploy_on_push: true
 
