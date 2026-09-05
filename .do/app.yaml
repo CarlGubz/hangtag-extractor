@@ -21,6 +21,12 @@
 #   doctl apps create --spec .do/app.yaml
 # To push a spec change to an app that already exists:
 #   doctl apps update <app-id> --spec .do/app.yaml
+#
+# Both `branch:` values below currently point at `dev`, since that's where
+# the actual code lives right now (`origin/main` is just GitHub's
+# auto-created README — deploying from it fails with "the directory backend
+# does not exist"). Switch both to `main` once real work is merged there,
+# so production deploys track your actual release branch instead of `dev`.
 
 name: hangtag-extractor
 region: nyc
@@ -40,7 +46,7 @@ services:
         preserve_path_prefix: true
     github:
       repo: CarlGubz/hangtag-extractor
-      branch: main
+      branch: dev
       deploy_on_push: true
 
 static_sites:
@@ -52,5 +58,5 @@ static_sites:
       - path: /
     github:
       repo: CarlGubz/hangtag-extractor
-      branch: main
+      branch: dev
       deploy_on_push: true
