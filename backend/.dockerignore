@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+
+# Runtime-generated — recreated fresh by the app on first write; baking in a
+# stale copy from whoever ran `docker build` would ship it in the image and
+# (worse, on a platform with an ephemeral filesystem) look like real data
+# until the first restart wipes it.
+data/page_extractions.csv

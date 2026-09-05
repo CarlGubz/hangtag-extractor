@@ -16,11 +16,16 @@ hangtag-sku-extractor/
 │   │   ├── barcode_validation.py   MasterlistStore (POS masterlist lookup)
 │   │   ├── date_code.py            filename quarter/month/year -> SKU date code
 │   │   ├── schemas.py / config.py
-│   └── data/
-│       ├── page_extractions.csv             multi-page scan results (created at runtime)
-│       ├── pos-masterlist-data-tracker.csv  BRD_CODE lookup for masterlist validation
-│       └── reference/*.csv                  quarter/month/year date-code lookups
-└── frontend/   React + TypeScript + Vite
+│   ├── data/
+│   │   ├── page_extractions.csv             multi-page scan results (created at runtime)
+│   │   ├── pos-masterlist-data-tracker.csv  BRD_CODE lookup for masterlist validation
+│   │   └── reference/*.csv                  quarter/month/year date-code lookups
+│   └── .dockerignore
+├── frontend/   React + TypeScript + Vite
+├── deploy/
+│   └── nginx.conf   reverse-proxy + static frontend config — see "Deploying with nginx"
+└── .do/
+    └── app.yaml      DigitalOcean App Platform spec — see "Deploying on DigitalOcean App Platform"
 ```
 
 ## Prerequisites
@@ -225,7 +230,228 @@ docker build -t hangtag-backend .
 docker run -p 8000:8000 -v "$PWD/data:/app/data" hangtag-backend
 ```
 
+## Deploying with nginx
 
+Production shape: **nginx** serves the built frontend as static files and
+reverse-proxies `/api/*` to the FastAPI backend, which runs as its own
+process on `127.0.0.1:8000` (not exposed directly to the internet). This
+walkthrough targets a Linux server (Ubuntu/Debian; adjust package manager
+and paths for others) with a domain already pointing at it — drop the
+`certbot` step and use the server's IP as `server_name` if you don't have a
+domain yet.
+
+### 1. Get the code and Python dependencies onto the server
+
+```bash
+git clone <your-repo-url> /var/www/hangtag-extractor
+cd /var/www/hangtag-extractor/backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+sudo apt-get update && sudo apt-get install -y tesseract-ocr   # see Prerequisites above
+deactivate
+```
+
+Copy `backend/.env.example` to `backend/.env` and adjust for production —
+at minimum double-check `HT_POS_MASTERLIST_CSV` points at your real
+masterlist file. `HT_CORS_ORIGINS` (frontend/backend origin allow-list) can
+be left at its default: once nginx serves both the frontend and `/api` from
+the same domain, the browser never makes a cross-origin request in the
+first place.
+
+### 2. Run the backend as a systemd service
+
+Create `/etc/systemd/system/hangtag-backend.service`:
+
+```ini
+[Unit]
+Description=Hangtag SKU Extractor backend (uvicorn)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/var/www/hangtag-extractor/backend
+Environment=PATH=/var/www/hangtag-extractor/backend/.venv/bin
+ExecStart=/var/www/hangtag-extractor/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`User=www-data` needs write access to `backend/data/` (that's where
+`page_extractions.csv` and the reference CSVs live) —
+`sudo chown -R www-data:www-data /var/www/hangtag-extractor/backend/data`.
+Then:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now hangtag-backend
+sudo systemctl status hangtag-backend   # should show "active (running)"
+```
+
+### 3. Build the frontend
+
+Build it wherever's convenient (the server, or locally then `scp`/`rsync`
+the `dist/` folder over) — it's static output, no Node needed on the server
+afterward:
+
+```bash
+cd /var/www/hangtag-extractor/frontend
+npm install
+npm run build             # -> frontend/dist/
+```
+
+### 4. Install the nginx config
+
+[`deploy/nginx.conf`](deploy/nginx.conf) serves `frontend/dist` and proxies
+`/api/` to the systemd service above. Edit its `server_name` and `root`
+placeholders for this server, then:
+
+```bash
+sudo apt-get install -y nginx
+sudo cp deploy/nginx.conf /etc/nginx/sites-available/hangtag-extractor
+sudo ln -s /etc/nginx/sites-available/hangtag-extractor /etc/nginx/sites-enabled/
+sudo rm -f /etc/nginx/sites-enabled/default   # avoid it catching requests first
+sudo nginx -t                                  # validates syntax before touching the live config
+sudo systemctl reload nginx
+```
+
+Visit `http://your-domain.example.com` — the app should load, and
+`http://your-domain.example.com/api/health` should return
+`{"status":"ok",...}`.
+
+### 5. HTTPS (recommended)
+
+Once the plain-HTTP site above is confirmed working and DNS resolves to
+this server:
+
+```bash
+sudo apt-get install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d your-domain.example.com
+```
+
+Certbot edits `deploy/nginx.conf`'s installed copy in place — adds a `listen
+443 ssl` server block with its certificate paths, and an http→https
+redirect on the existing block. It also sets up auto-renewal; confirm it
+with `sudo certbot renew --dry-run`.
+
+### Updating a deployed instance
+
+```bash
+cd /var/www/hangtag-extractor
+git pull
+cd backend && source .venv/bin/activate && pip install -r requirements.txt && deactivate
+sudo systemctl restart hangtag-backend
+cd ../frontend && npm install && npm run build
+sudo systemctl reload nginx   # picks up the new frontend/dist immediately; not strictly required, but harmless
+```
+
+## Deploying on DigitalOcean App Platform
+
+App Platform is DigitalOcean's PaaS: point it at a GitHub repo and it builds
+and runs both components for you — no server, nginx, or systemd to manage,
+and it terminates HTTPS itself. [`.do/app.yaml`](.do/app.yaml) defines two
+components sharing one app and one domain, split by path (App Platform's
+own router handles this, so the frontend's relative `/api/...` calls just
+work — no CORS config needed):
+
+- **`frontend`** (static site) — builds with `npm run build`, serves
+  `frontend/dist` at `/`.
+- **`backend`** (service) — builds `backend/Dockerfile` (a buildpack can't
+  install the `tesseract-ocr` apt package the OCR fallback needs, so this
+  has to be a Docker build, not App Platform's auto-detected Python
+  buildpack), serves at `/api` with `preserve_path_prefix: true` — without
+  that flag App Platform strips the `/api` prefix before forwarding, and
+  every FastAPI route here is registered *as* `/api/...`, so a stripped
+  request would 404.
+
+### ⚠️ Read before deploying: the filesystem is ephemeral
+
+App Platform's local disk is wiped on every deploy, restart, and scaling
+event, and isn't shared between instances if you ever scale beyond one.
+`backend/data/pos-masterlist-data-tracker.csv` and `backend/data/reference/*.csv`
+are fine — they're read-only reference data baked into the image at build
+time from what's in the repo, so they come back every time regardless. But
+**`backend/data/page_extractions.csv` — the actual scan history — does
+not survive a redeploy.** Every `git push` (with `deploy_on_push: true`)
+silently resets it to empty.
+
+That's acceptable for evaluating the app or low-stakes use, but not for
+anything you need a durable audit trail from. Before relying on this in
+production, do one of:
+
+- **Export before every deploy**: `GET /api/page-extractions` returns
+  everything currently stored — script a pull of that into your own
+  storage as part of your deploy process.
+- **Migrate to a database**: attach a
+  [DigitalOcean Managed Database](https://docs.digitalocean.com/products/app-platform/how-to/store-data/)
+  (Postgres) as a `databases` entry in `.do/app.yaml` and swap
+  `page_storage.py`'s `PageRowRepository` for a database-backed
+  implementation — same shape as the swap described for the old single-tag
+  flow's storage layer, just not built yet for this one. Ask if you want
+  this done.
+- **Use the Droplet path instead** (see **Deploying with nginx** above) —
+  a Droplet's disk is a normal persistent disk, so this isn't a concern
+  there at all.
+
+### 1. Push the repo to GitHub
+
+App Platform deploys from a GitHub (or GitLab/Bitbucket) repo — this
+project isn't on one yet if you've only been working locally. Create a
+repo and push:
+
+```bash
+git init                      # if this directory isn't already a git repo
+git add -A
+git commit -m "Initial commit"
+gh repo create hangtag-extractor --private --source=. --push
+# or: create the repo on github.com, then
+#   git remote add origin git@github.com:<you>/hangtag-extractor.git
+#   git push -u origin main
+```
+
+### 2. Edit the app spec
+
+Open [`.do/app.yaml`](.do/app.yaml) and replace both
+`your-github-username/hangtag-extractor` placeholders with your actual
+`<owner>/<repo>`. Adjust `region` if you'd rather not deploy to `nyc`.
+
+### 3. Create the app
+
+Either through the web console — **Create -> Apps -> GitHub** (authorize
+DigitalOcean's GitHub app if you haven't already), pick the repo, and when
+it offers to auto-detect components, choose **"Edit Your App Spec"** and
+paste in `.do/app.yaml`'s contents instead — or via `doctl`:
+
+```bash
+doctl auth init                              # one-time, needs a DO API token
+doctl apps create --spec .do/app.yaml
+```
+
+The first build takes a few minutes (the backend's Docker build installs
+Tesseract). Once it's live, `doctl apps list` (or the console) shows the
+app's `ondigitalocean.app` URL — visit `<that-url>/api/health`, which
+should return `{"status":"ok",...}`, then the URL itself for the app.
+
+### 4. Custom domain (optional)
+
+**Settings -> Domains** in the app's console page, or add a `domains:`
+entry to `.do/app.yaml` and re-apply it (see below) — App Platform
+provisions and renews the HTTPS certificate for it automatically.
+
+### Updating a deployed app
+
+With `deploy_on_push: true` (already set in the spec), any `git push` to
+the tracked branch redeploys automatically — nothing else to do. If you
+change `.do/app.yaml` itself (a new env var, a different instance size),
+push it to the repo and apply it explicitly:
+
+```bash
+doctl apps list                                    # find this app's ID
+doctl apps update <app-id> --spec .do/app.yaml
+```
 
 ## Additionals
 
