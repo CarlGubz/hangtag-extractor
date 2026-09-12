@@ -424,6 +424,16 @@ masterlist lookup itself only needs `HT_BRAND_CODE_SEGMENT_COUNT` (default
 3) segments to find the row — so even a 3-4 segment scan still locates it,
 same as a bag or apparel PDF scan reliably does.
 
+For that same reason, **SUP_CODE isn't checked at all for this flow** —
+`validate_apparel_page_row(..., check_sup_code=False)`, passed only from
+`POST /api/scan-apparel-barcode`. SUP_CODE is barcode-line segment
+`HT_DATE_CODE_SEGMENT_INDEX` (default 6), one of the trailing segments a
+real camera scan may not have read at all; flagging it as a "mismatch"
+would really just be blaming the tag for a segment the scan never had a
+chance to see. The PDF upload flows always have the tag's complete printed
+line, so they keep checking it for real (`check_sup_code` defaults to
+`True`) — this is opt-out per call site, not a global relaxation.
+
 The result is persisted to its own `backend/data/live_apparel_scans.csv` /
 `GET /api/live-apparel-scans`, shown in the UI as its own "Scanned hangtag
 barcode history" table right below the live-scan panel — kept separate from

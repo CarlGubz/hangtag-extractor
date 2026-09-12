@@ -128,6 +128,7 @@ def validate_apparel_page_row(
     masterlist: MasterlistStore,
     size_codes: SizeCodeStore,
     filename_date_code: Optional[str],
+    check_sup_code: bool = True,
 ) -> ApparelPageValidationResult:
     issues: list[str] = []
 
@@ -184,9 +185,20 @@ def validate_apparel_page_row(
         if not item_name_match:
             issues.append(f"ITEM NAME '{page.item_name}' does not match masterlist ITEM NAME '{ml_item}' for BRD_CODE '{page.brd_code}'.")
 
-        sup_code_match = bool(ml_sup) and _norm(page.sup_code) == _norm(ml_sup)
-        if not sup_code_match:
-            issues.append(f"SUP_CODE '{page.sup_code}' does not match masterlist SUP_CODE '{ml_sup}' for BRD_CODE '{page.brd_code}'.")
+        # SUP_CODE is barcode-line segment `date_code_segment_index` — for
+        # the live barcode-scan flow specifically, a real camera scan can
+        # read fewer segments than the tag's full printed line (see
+        # live_apparel_scan.py), leaving this segment blank through no
+        # fault of the tag itself; `check_sup_code=False` (passed by that
+        # flow only — the PDF upload flows always check it for real) skips
+        # this comparison entirely rather than flag a segment the scan
+        # never had a chance to read.
+        if check_sup_code:
+            sup_code_match = bool(ml_sup) and _norm(page.sup_code) == _norm(ml_sup)
+            if not sup_code_match:
+                issues.append(f"SUP_CODE '{page.sup_code}' does not match masterlist SUP_CODE '{ml_sup}' for BRD_CODE '{page.brd_code}'.")
+        else:
+            sup_code_match = True
 
         # SIZE: this is where "bag" vs "apparel" actually gets decided, per
         # *row*, not per upload panel — the two tag families share this one

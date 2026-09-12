@@ -200,7 +200,11 @@ def scan_apparel_barcode_endpoint(payload: LiveApparelScanRequest) -> LiveAppare
     # No filename here, so there's no filename date code to cross-check —
     # validate_apparel_page_row handles a None filename_date_code by skipping
     # that check rather than failing it (same as apparel PDF pages already do).
-    validation = validate_apparel_page_row(row, masterlist, size_codes, None)
+    # check_sup_code=False: SUP_CODE isn't checked for this flow specifically
+    # — a real camera scan can read fewer barcode segments than the tag's
+    # full printed line, leaving it blank through no fault of the tag (see
+    # apparel_validation.py); the PDF upload flows still check it for real.
+    validation = validate_apparel_page_row(row, masterlist, size_codes, None, check_sup_code=False)
     # Once the masterlist match shows this BRD_CODE is actually a bag (no
     # SIZE at all — see apparel_validation.py), the "no SIZE line found"
     # warning below is no longer a real problem; drop it rather than have
