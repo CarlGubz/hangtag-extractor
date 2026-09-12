@@ -78,3 +78,96 @@ export interface MultiPageExtractionResponse {
   all_rows_passed: boolean;
   warnings: string[];
 }
+
+// ---- Apparel hangtag scan (adds SIZE) -------------------------------------
+
+export interface ApparelPageRow {
+  page_number: number;
+  dep_desc: string | null;
+  srp: string | null;
+  item_name: string | null;
+  size: string | null;
+  color: string | null;
+  brd_code: string | null;
+  sup_code: string | null;
+  full_line: string | null;
+  sku_segment: string | null;
+  method: string;
+  warnings: string[];
+}
+
+export interface ApparelPageValidationResult {
+  brand_code_matched: boolean;
+  masterlist_match: MasterlistMatch | null;
+  color_match: boolean;
+  dep_desc_match: boolean;
+  srp_match: boolean;
+  item_name_match: boolean;
+  size_match: boolean;
+  sup_code_match: boolean;
+  filename_date_code: string | null;
+  filename_date_code_match: boolean;
+  all_checks_passed: boolean;
+  issues: string[];
+}
+
+// Raw rows as returned by GET /api/apparel-page-extractions.
+export interface ApparelPageExtractionCsvRow {
+  DEP_DESC: string;
+  SRP: string;
+  "ITEM NAME": string;
+  SIZE: string;
+  COLOR: string;
+  BRD_CODE: string;
+  SUP_CODE: string;
+  id: string;
+  source_filename: string;
+  page_number: string;
+  full_line: string;
+  sku_segment: string;
+  brand_code_matched: string;
+  color_match: string;
+  dep_desc_match: string;
+  srp_match: string;
+  item_name_match: string;
+  size_match: string;
+  sup_code_match: string;
+  filename_date_code: string;
+  filename_date_code_match: string;
+  all_checks_passed: string;
+  issues: string;
+  extracted_at: string;
+}
+
+export interface ApparelPageExtractionsResponse {
+  count: number;
+  records: ApparelPageExtractionCsvRow[];
+}
+
+export interface ApparelPageExtractionRow {
+  row: ApparelPageRow;
+  validation: ApparelPageValidationResult;
+}
+
+export interface MultiPageApparelExtractionResponse {
+  source_filename: string;
+  filename_date_code: string | null;
+  pages_total: number;
+  pages_scanned: number;
+  rows: ApparelPageExtractionRow[];
+  all_rows_passed: boolean;
+  warnings: string[];
+}
+
+// ---- Live apparel barcode check (camera scanner + pasted tag text) -------
+
+export interface LiveApparelScanRequest {
+  barcode: string | null;
+  text: string;
+}
+
+export interface LiveApparelScanResponse {
+  row: ApparelPageRow;
+  validation: ApparelPageValidationResult;
+  warnings: string[];
+}

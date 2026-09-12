@@ -1,4 +1,11 @@
-import type { MultiPageExtractionResponse, PageExtractionsResponse } from "./types";
+import type {
+  ApparelPageExtractionsResponse,
+  LiveApparelScanRequest,
+  LiveApparelScanResponse,
+  MultiPageApparelExtractionResponse,
+  MultiPageExtractionResponse,
+  PageExtractionsResponse,
+} from "./types";
 
 async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -24,4 +31,25 @@ export async function extractPages(file: File): Promise<MultiPageExtractionRespo
 export async function fetchPageExtractions(): Promise<PageExtractionsResponse> {
   const res = await fetch("/api/page-extractions");
   return handle<PageExtractionsResponse>(res);
+}
+
+export async function extractApparelPages(file: File): Promise<MultiPageApparelExtractionResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/extract-apparel-pages", { method: "POST", body: form });
+  return handle<MultiPageApparelExtractionResponse>(res);
+}
+
+export async function fetchApparelPageExtractions(): Promise<ApparelPageExtractionsResponse> {
+  const res = await fetch("/api/apparel-page-extractions");
+  return handle<ApparelPageExtractionsResponse>(res);
+}
+
+export async function scanApparelBarcode(payload: LiveApparelScanRequest): Promise<LiveApparelScanResponse> {
+  const res = await fetch("/api/scan-apparel-barcode", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handle<LiveApparelScanResponse>(res);
 }

@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     color_columns: List[str] = ["COLOR"]
     item_name_columns: List[str] = ["ITEM NAME", "ITEM_NAME", "ITEMNAME"]
     sup_code_columns: List[str] = ["SUP_CODE", "SUPPLIER_CODE", "SUP CODE"]
+    # Apparel-only: masterlist column holding the SIZE-SKU code (see
+    # size_code.py / reference/SWD-Hangtag-Format-SIZE.csv).
+    size_columns: List[str] = ["SIZE"]
 
     # --- Multi-page hangtag scan (text-layer tag families) -----------------
     # Some tag families print DEP_DESC / SRP / ITEM NAME / the barcode line /
@@ -64,6 +67,14 @@ class Settings(BaseSettings):
     # uniform block of text") is a reasonable default for stacked tag lines;
     # try 4 ("single column of variable sizes") if that layout fits better.
     page_ocr_psm: int = 6
+
+    # --- Multi-page apparel hangtag scan ------------------------------------
+    # Same idea as the bag flow above, plus a SIZE field (see
+    # size_code.py / apparel_extraction.py). SIZE isn't read via a fixed line
+    # offset — bag tags have already shown that isn't reliable across
+    # layouts — instead a line is recognized as SIZE by matching it against
+    # the known labels in the SIZE reference CSV.
+    apparel_page_extractions_csv: Path = BASE_DIR / "data" / "apparel_page_extractions.csv"
 
     # --- Web ---------------------------------------------------------------
     cors_origins: List[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]

@@ -62,3 +62,75 @@ class MultiPageExtractionResponse(BaseModel):
     rows: List[PageExtractionRow] = Field(default_factory=list)
     all_rows_passed: bool = False
     warnings: List[str] = Field(default_factory=list)  # e.g. pages skipped, no text layer
+
+
+class ApparelPageRow(BaseModel):
+    """One page of a multi-page apparel hangtag PDF (one size/color variant),
+    read from the PDF's text layer. Same shape as :class:`PageRow` plus
+    ``size`` — see ``apparel_extraction.py``."""
+    page_number: int                          # 1-indexed, PDF page order
+    dep_desc: Optional[str] = None            # e.g. "Men's Apparel"
+    srp: Optional[str] = None                 # e.g. "1,200"
+    item_name: Optional[str] = None           # e.g. "Stuart Shorts"
+    size: Optional[str] = None                # e.g. "XS"
+    color: Optional[str] = None               # e.g. "Khaki"
+    brd_code: Optional[str] = None            # e.g. "M-1304-KHA-1"
+    sup_code: Optional[str] = None            # e.g. "SWD122"
+    full_line: Optional[str] = None           # the whole barcode line
+    sku_segment: Optional[str] = None         # e.g. "040J2600"
+    method: str = "none"                      # "text-layer" | "ocr" | "none"
+    warnings: List[str] = Field(default_factory=list)
+
+
+class ApparelPageValidationResult(BaseModel):
+    """Result of checking one ApparelPageRow against the POS masterlist
+    (located via BRD_CODE), the SIZE reference CSV, and the filename's date
+    code."""
+    brand_code_matched: bool = False
+    masterlist_match: Optional[MasterlistMatch] = None
+
+    color_match: bool = False
+    dep_desc_match: bool = False
+    srp_match: bool = False
+    item_name_match: bool = False
+    size_match: bool = False
+    sup_code_match: bool = False
+
+    # Q4_Dec_2026 -> 040L2600 (see date_code.py), checked against this page's
+    # SKU segment.
+    filename_date_code: Optional[str] = None
+    filename_date_code_match: bool = False
+
+    all_checks_passed: bool = False
+    issues: List[str] = Field(default_factory=list)
+
+
+class ApparelPageExtractionRow(BaseModel):
+    row: ApparelPageRow
+    validation: ApparelPageValidationResult
+
+
+class MultiPageApparelExtractionResponse(BaseModel):
+    source_filename: str
+    filename_date_code: Optional[str] = None  # e.g. "040L2600", derived from the filename
+    pages_total: int                          # total pages in the PDF
+    pages_scanned: int                        # pages a data row was extracted from
+    rows: List[ApparelPageExtractionRow] = Field(default_factory=list)
+    all_rows_passed: bool = False
+    warnings: List[str] = Field(default_factory=list)  # e.g. pages skipped, no text layer
+
+
+class LiveApparelScanRequest(BaseModel):
+    """One physical hangtag checked live, no PDF: ``barcode`` is the value
+    the browser's camera decoded off the tag's barcode (optional — it can
+    also be typed straight into ``text`` instead), ``text`` is the rest of
+    the tag's printed lines (DEP_DESC / SRP / ITEM NAME / SIZE / COLOR),
+    typed or pasted by whoever is holding the tag."""
+    barcode: Optional[str] = None
+    text: str = ""
+
+
+class LiveApparelScanResponse(BaseModel):
+    row: ApparelPageRow
+    validation: ApparelPageValidationResult
+    warnings: List[str] = Field(default_factory=list)

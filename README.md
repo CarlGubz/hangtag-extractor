@@ -1,27 +1,44 @@
-# Hangtag SKU Extractor
+# Hangtag Checker
+Upload a multi-page hangtag PDF (one page per variant) → scan every page's
+printed fields → cross-check the item name against the filename → validate
+every field against the POS masterlist → store the result.
 
-Upload a multi-page hangtag PDF (one page per color variant) → scan every
-page's `COLOR` / `DEP_DESC` / `SRP` / `ITEM NAME` / `BRD_CODE` / `SUP_CODE`
-→ cross-check the item name against the filename → validate every field
-against the POS masterlist → store the result.
+Two independent tag families, each with its own upload panel, history table,
+and CSV (see **Bag hangtag scan** / **Apparel hangtag scan** below):
+
+- **Bags** — `COLOR` / `DEP_DESC` / `SRP` / `ITEM NAME` / `BRD_CODE` / `SUP_CODE`
+- **Apparel** — `DEP_DESC` / `SRP` / `ITEM NAME` / `SIZE` / `COLOR` / `BRD_CODE` / `SUP_CODE`
+  — same checks as bags, plus `SIZE` validated against a SIZE reference CSV
+
+Apparel also has a second, PDF-free way in: **Live apparel barcode check**
+(below) — scan one physical tag's barcode with the browser's camera, type or
+paste the rest of what's printed on it, and check it on the spot.
 
 ```
 hangtag-sku-extractor/
 ├── backend/    FastAPI + PyMuPDF + OpenCV + Tesseract
 │   ├── app/
 │   │   ├── main.py                 API routes
-│   │   ├── page_extraction.py      scan every page of a multi-page hangtag PDF
-│   │   ├── page_validation.py      check a scanned page against the POS masterlist
-│   │   ├── page_storage.py         PageRowRepository + CSV backend
+│   │   ├── tag_parsing.py          low-level line/segment/barcode/OCR helpers shared by both flows below
+│   │   ├── page_extraction.py      scan every page of a multi-page BAG hangtag PDF
+│   │   ├── page_validation.py      check a scanned bag page against the POS masterlist
+│   │   ├── page_storage.py         PageRowRepository + CSV backend (bags)
+│   │   ├── apparel_extraction.py   scan every page of a multi-page APPAREL hangtag PDF (adds SIZE);
+│   │   │                          also exposes parse_apparel_text(), the plain-text parser reused below
+│   │   ├── apparel_validation.py   check a scanned apparel page against the POS masterlist + SIZE reference
+│   │   ├── apparel_page_storage.py ApparelPageRowRepository + CSV backend (apparel)
+│   │   ├── live_apparel_scan.py    live single-tag check: camera-scanned barcode + pasted tag text, no PDF
 │   │   ├── barcode_validation.py   MasterlistStore (POS masterlist lookup)
 │   │   ├── date_code.py            filename quarter/month/year -> SKU date code
+│   │   ├── size_code.py            SIZE label <-> SIZE-SKU code lookup (apparel only)
 │   │   ├── schemas.py / config.py
 │   ├── data/
-│   │   ├── page_extractions.csv             multi-page scan results (created at runtime)
+│   │   ├── page_extractions.csv             bag scan results (created at runtime)
+│   │   ├── apparel_page_extractions.csv     apparel scan results (created at runtime)
 │   │   ├── pos-masterlist-data-tracker.csv  BRD_CODE lookup for masterlist validation
-│   │   └── reference/*.csv                  quarter/month/year date-code lookups
+│   │   └── reference/*.csv                  quarter/month/year date-code + SIZE lookups
 │   └── .dockerignore
-├── frontend/   React + TypeScript + Vite
+├── frontend/   React + TypeScript + Vite (separate panel/history table per tag family)
 ├── deploy/
 │   └── nginx.conf   reverse-proxy + static frontend config — see "Deploying with nginx"
 └── .do/
@@ -33,7 +50,7 @@ hangtag-sku-extractor/
 - **Python 3.10+**
 - **Node 18+**
 - **Tesseract OCR** (the engine `pytesseract` calls, for the OCR fallback —
-  see **Multi-page hangtag scan** below):
+  see **Bag hangtag scan** / **Apparel hangtag scan** below):
   - macOS: `brew install tesseract`
   - Ubuntu/Debian: `sudo apt-get install tesseract-ocr`
   - Windows: install from the UB-Mannheim build, then ensure `tesseract.exe`
@@ -61,7 +78,14 @@ npm run dev                              # http://localhost:5173
 The Vite dev server proxies `/api` to the backend, so just open
 <http://localhost:5173> and scan a tag PDF.
 
-## Multi-page hangtag scan
+The **live barcode check**'s camera (see below) needs `getUserMedia`, which
+browsers only grant on `localhost`/`127.0.0.1` or a real `https://` origin —
+it won't work over plain `http://` on a LAN IP or a non-`localhost`
+hostname. That's already satisfied by `npm run dev` locally and by the
+`https://` deployment paths below (nginx + certbot, or DigitalOcean App
+Platform); the manual barcode text field still works everywhere regardless.
+
+## Bag hangtag scan
 
 Some tag families print `COLOR` / `DEP_DESC` / `SRP` / `ITEM NAME` / the
 barcode line / `SUP_CODE` as real PDF text, one page per color variant — but
@@ -185,17 +209,123 @@ six columns are exactly `COLOR | DEP_DESC | SRP | ITEM NAME | BRD_CODE |
 SUP_CODE`; the rest carry traceability (source file, page number, per-field
 match outcome including the filename date-code check, issues).
 `GET /api/page-extractions` lists everything stored so far (newest first),
-shown in the UI as a persistent history table below the scan panel.
+shown in the UI as a persistent history table below the scan panel — capped
+to a scrollable height so a long history stays inside the panel instead of
+pushing the rest of the page down.
+
+## Apparel hangtag scan
+
+Apparel tags follow the same "one page per variant, line order isn't fixed"
+shape as bags (`POST /api/extract-apparel-pages`, `apparel_extraction.py`) —
+same barcode-line and SRP-line anchors, same OCR fallback for a page with no
+text layer, same filename item-name cross-check — plus one more field
+printed on every page: **SIZE** (e.g. `XS`), one page per size/color variant:
+
+```
+Men's Apparel                                  <- DEP_DESC
+Stuart Shorts                                  <- ITEM NAME
+XS                                              <- SIZE
+PHP 1,200                                       <- SRP
+Khaki                                           <- COLOR
+M-1304-KHA-1-040J2600-SWD122-0001398            <- barcode line (BRD_CODE / SUP_CODE / SKU segment)
+```
+
+SIZE is deliberately **not** read via a fixed line offset the way the
+low-confidence fallback offsets are for bags — there's no barcode-shaped or
+`"PHP "`-prefixed pattern to anchor it on the way SRP/the barcode line are,
+and bag tags have already shown a fixed offset breaks across real-world
+layout variants. Instead a line is recognized as SIZE **by its content**:
+it's matched against the labels loaded from
+`reference/SWD-Hangtag-Format-SIZE.csv` (`size_code.py`, `SizeCodeStore`) —
+
+1. First, a line that's *entirely* a known label (a line reading just `XS`).
+2. If none is found, a standalone label inside any other field's line
+   (word-boundary match, so `S` doesn't fire on part of another word) —
+   covers a layout where a SIZE badge shares a line with, say, the item name.
+
+Whichever line SIZE claims is excluded before the item-name/color anchors
+run, so it doesn't shift their "N lines after SRP" offsets the way an
+unaccounted-for extra field otherwise would.
+
+> **Known limitation:** the item-name anchor (inherited from the bag flow)
+> assumes item name sits at-or-after the SRP line, same as every bag layout
+> seen so far. If a real apparel tag instead prints item name *before* SRP,
+> that field will misread — the fix is the same kind of layout-specific
+> tuning the three bag layouts above were built from; if this happens, share
+> a sample PDF so the anchor can be adjusted.
+
+### SIZE vs. the POS masterlist
+
+The masterlist's own `SIZE` column holds the **SIZE-SKU code** (e.g. `1`),
+not the label printed on the tag (`XS`) — same reference CSV, read via
+`SIZE-SKU` → `SIZE` this time instead of `SIZE` → `SIZE-SKU`. So
+`apparel_validation.py` converts the tag's label to its SKU first and
+compares that against the masterlist's `SIZE` column; as a fallback (in case
+a particular masterlist row was entered with the label itself rather than
+the code), the raw label is also compared directly. Like `COLOR` / `DEP_DESC`
+/ `SRP` / `SUP_CODE`, a `SIZE` mismatch is blamed only on its own cell
+(`size_match`) — it doesn't affect `brand_code_matched`.
+
+Results are persisted to `backend/data/apparel_page_extractions.csv`, whose
+first six columns are exactly `DEP_DESC | SRP | ITEM NAME | SIZE | COLOR |
+BRD_CODE`; the rest carry traceability, same shape as the bag CSV.
+`GET /api/apparel-page-extractions` lists everything stored so far (newest
+first), shown in the UI as its own persistent, scrollable history table.
+
+## Live apparel barcode check
+
+For checking a single physical hangtag on the spot — no PDF, no filename —
+the "Check one hangtag live" panel (under **Apparel** in the UI) has:
+
+1. A **camera barcode scanner**: click "Scan barcode with camera" to open
+   the browser's camera (via [`@zxing/browser`](https://github.com/zxing-js/browser),
+   loaded on demand so it never weighs down the initial page load); once a
+   barcode-shaped code is in frame it's decoded automatically, filled into an
+   editable text field, and the camera stops itself. No camera, or scanning
+   fails to pick it up? Type the barcode line into that field directly —
+   it's a plain text input, not a read-only scan result.
+2. A **text box below it** for the rest of what's printed on the tag —
+   DEP_DESC / SRP / ITEM NAME / SIZE / COLOR, one line each, typed or pasted
+   in whatever order they're printed (same "line order isn't fixed" tolerance
+   as the PDF flow).
+
+`POST /api/scan-apparel-barcode` (`live_apparel_scan.py`) puts the scanned
+barcode line ahead of the pasted text and parses the combined block with the
+exact same line-anchored parser the apparel PDF flow uses
+(`apparel_extraction.parse_apparel_text` — it already just takes a block of
+text, not a PDF page, so nothing had to be duplicated), then validates the
+result against the POS masterlist the same way
+(`apparel_validation.validate_apparel_page_row`). There's no filename here,
+so the filename date-code cross-check is skipped rather than failed.
+
+The result is stored in the same `backend/data/apparel_page_extractions.csv`
+/ history table as PDF-scanned apparel pages, with `source_filename` set to
+`"Live scan"` so the two are easy to tell apart in the history — this is
+deliberately the *same* history as the PDF flow (not a separate one) since
+both are just apparel-tag checks against the same masterlist, one page (or
+tag) at a time either way.
+
+> **Note:** this assumes the tag's printed barcode line (e.g.
+> `M-1304-KHA-1-040J2600-SWD122-0001398`) is itself what the barcode symbol
+> encodes — true for Code 128 and similar alphanumeric symbologies, which
+> apparel hangtags commonly use. If a real tag's barcode instead encodes a
+> different, shorter value (e.g. just the trailing numeric SKU), the scanned
+> value won't match the barcode-line shape the parser expects — paste the
+> printed line into the barcode field by hand in that case, or share a
+> sample tag so the decode step can be adjusted.
 
 ## API
 
-| Method | Path                     | Purpose                                          |
-| ------ | ------------------------ | ------------------------------------------------- |
-| POST   | `/api/extract-pages`     | Upload a multi-page PDF → scan every page, validate, store |
-| GET    | `/api/page-extractions`  | List stored multi-page scan results (newest first) |
-| GET    | `/api/masterlist`        | POS masterlist status (brand codes loaded)       |
-| POST   | `/api/masterlist/reload` | Re-scan the POS masterlist CSV and the quarter/month/year date-code reference CSVs |
-| GET    | `/api/health`            | Liveness probe                                   |
+| Method | Path                          | Purpose                                          |
+| ------ | ----------------------------- | ------------------------------------------------- |
+| POST   | `/api/extract-pages`          | Upload a multi-page bag PDF → scan every page, validate, store |
+| GET    | `/api/page-extractions`       | List stored bag scan results (newest first)      |
+| POST   | `/api/extract-apparel-pages`  | Upload a multi-page apparel PDF → scan every page (incl. SIZE), validate, store |
+| GET    | `/api/apparel-page-extractions` | List stored apparel scan results (newest first) |
+| POST   | `/api/scan-apparel-barcode`   | Live single-tag check: camera-scanned barcode + pasted tag text → validate, store |
+| GET    | `/api/masterlist`             | POS masterlist status (brand codes loaded)       |
+| POST   | `/api/masterlist/reload`      | Re-scan the POS masterlist CSV and the quarter/month/year/SIZE reference CSVs |
+| GET    | `/api/health`                 | Liveness probe                                   |
 
 ## Tuning
 
@@ -206,9 +336,11 @@ Everything is configurable via env vars (prefix `HT_`) — see
 - `HT_POS_MASTERLIST_CSV` — path to the BRD_CODE lookup file (default
   `backend/data/pos-masterlist-data-tracker.csv`).
 - `HT_BRD_CODE_COLUMNS` / `HT_UPRICE_COLUMNS` / `HT_DEPARTMENT_COLUMNS` /
-  `HT_COLOR_COLUMNS` / `HT_ITEM_NAME_COLUMNS` / `HT_SUP_CODE_COLUMNS` —
-  masterlist column names accepted for each looked-up field (first hit
-  wins).
+  `HT_COLOR_COLUMNS` / `HT_ITEM_NAME_COLUMNS` / `HT_SUP_CODE_COLUMNS` /
+  `HT_SIZE_COLUMNS` — masterlist column names accepted for each looked-up
+  field (first hit wins); `HT_SIZE_COLUMNS` is apparel-only (default
+  `["SIZE"]`), holding the SIZE-SKU code, not the label — see **Apparel
+  hangtag scan**.
 - `HT_BRAND_CODE_SEGMENT_COUNT` — how many leading barcode segments form the
   brand code (default 3).
 - `HT_DATE_CODE_SEGMENT_INDEX` — which barcode segment is SUP_CODE (default 6).
@@ -281,7 +413,8 @@ WantedBy=multi-user.target
 ```
 
 `User=www-data` needs write access to `backend/data/` (that's where
-`page_extractions.csv` and the reference CSVs live) —
+`page_extractions.csv`, `apparel_page_extractions.csv`, and the reference
+CSVs live) —
 `sudo chown -R www-data:www-data /var/www/hangtag-extractor/backend/data`.
 Then:
 
@@ -374,24 +507,26 @@ event, and isn't shared between instances if you ever scale beyond one.
 `backend/data/pos-masterlist-data-tracker.csv` and `backend/data/reference/*.csv`
 are fine — they're read-only reference data baked into the image at build
 time from what's in the repo, so they come back every time regardless. But
-**`backend/data/page_extractions.csv` — the actual scan history — does
-not survive a redeploy.** Every `git push` (with `deploy_on_push: true`)
-silently resets it to empty.
+**`backend/data/page_extractions.csv` and
+`backend/data/apparel_page_extractions.csv` — the actual scan histories —
+do not survive a redeploy.** Every `git push` (with `deploy_on_push: true`)
+silently resets both to empty.
 
 That's acceptable for evaluating the app or low-stakes use, but not for
 anything you need a durable audit trail from. Before relying on this in
 production, do one of:
 
-- **Export before every deploy**: `GET /api/page-extractions` returns
-  everything currently stored — script a pull of that into your own
-  storage as part of your deploy process.
+- **Export before every deploy**: `GET /api/page-extractions` and
+  `GET /api/apparel-page-extractions` return everything currently stored —
+  script a pull of both into your own storage as part of your deploy
+  process.
 - **Migrate to a database**: attach a
   [DigitalOcean Managed Database](https://docs.digitalocean.com/products/app-platform/how-to/store-data/)
   (Postgres) as a `databases` entry in `.do/app.yaml` and swap
-  `page_storage.py`'s `PageRowRepository` for a database-backed
-  implementation — same shape as the swap described for the old single-tag
-  flow's storage layer, just not built yet for this one. Ask if you want
-  this done.
+  `page_storage.py`'s `PageRowRepository` and `apparel_page_storage.py`'s
+  `ApparelPageRowRepository` for database-backed implementations — same
+  shape as the swap described for the old single-tag flow's storage layer,
+  just not built yet for these. Ask if you want this done.
 - **Use the Droplet path instead** (see **Deploying with nginx** above) —
   a Droplet's disk is a normal persistent disk, so this isn't a concern
   there at all.
@@ -478,9 +613,9 @@ Q4_Dec_2026_DVL Mini Clutch Sling_Suntaya
 - Compare it with the actual SKU on the images
 - Convert 'Q4_Dec_2026' into this format '040L2600' (Q4Dec2026) using the csv files for month year and quarter as reference
 
-# New Method for checking other details — ✅ implemented, see **Multi-page
-# hangtag scan** above (`backend/app/page_extraction.py` /
-# `page_validation.py` / `page_storage.py`, `POST /api/extract-pages`)
+# New Method for checking other details — ✅ implemented, see **Bag hangtag
+# scan** above (`backend/app/page_extraction.py` / `page_validation.py` /
+# `page_storage.py`, `POST /api/extract-pages`)
 - Scan all the PDF pages into separate rows of data. Data below is an example of one of the pages of hangtag PDF
 COLOR (ex. Black)
 DEP_DESC  (ex. Unisex)
@@ -494,6 +629,18 @@ Black | Unisex | 1,200 | DVL Mini Clutch Sling | U-443-BLK-0 | SWD031
 
 - Then check it with POS Masterlist
 
-
-User Email            Team       Droplet Limit    Email Verified    User UUID                               Status
-carlgubz@gmail.com    My Team    10               true              26539c89-4526-4848-9e8b-1410f84814b8    active
+# Apparel hangtag checker — ✅ implemented, see **Apparel hangtag scan** above
+# (`backend/app/apparel_extraction.py` / `apparel_validation.py` /
+# `apparel_page_storage.py` / `size_code.py`, `POST /api/extract-apparel-pages`)
+- Same functionality as the bag checker above, plus a SIZE field:
+#1 DEP_DESC  (ex. Men's Apparel)
+#2 SRP (ex. PHP 1,200)
+#3 ITEM NAME (ex. Stuart Shorts)
+#4 SIZE - reference is in reference/SWD-Hangtag-Format-SIZE.csv
+#5 COLOR
+#6 BRD_CODE (ex. U-443-BLK-0)
+- The resulting CSV should be
+DEP_DESC | SRP | ITEM NAME | SIZE | COLOR | BRD_CODE
+Men's Apparel | 1,200 | Stuart Shorts | XS | Khaki | M-1304-KHA-1
+- Own upload panel, history table, and CSV — kept separate from the bag flow
+  so the two tag shapes never mix.

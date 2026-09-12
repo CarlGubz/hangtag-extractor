@@ -8,3 +8,4 @@ __pycache__/
 # (worse, on a platform with an ephemeral filesystem) look like real data
 # until the first restart wipes it.
 data/page_extractions.csv
+data/apparel_page_extractions.csv
