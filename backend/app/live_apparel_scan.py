@@ -24,12 +24,30 @@ def parse_live_apparel_scan(
     size_codes: SizeCodeStore,
 ) -> Optional[ApparelPageRow]:
     """Combine the scanned barcode value (if any) with the pasted/typed tag
-    text and parse it as one apparel tag. The barcode is placed on its own
-    line ahead of the rest of the text so it's the line the barcode-shape
-    regex finds even if the typed text also happens to contain something
-    barcode-shaped — the camera's reading wins. Returns ``None`` if neither
-    the barcode nor the text contains a recognizable barcode line."""
+    text and parse it as one apparel tag.
+
+    The barcode is placed on its own line ahead of the rest of the text, and
+    — when present — passed to ``parse_apparel_text`` as ``known_barcode_idx``
+    (it's always line 0 once prepended) so it's trusted directly as the
+    barcode line rather than needing to additionally match
+    ``full_line_re()``'s strict "looks like a full barcode line" shape.
+    That match-based search exists only to *discover* which line is the
+    barcode among a PDF page's several ambiguous lines; here there's no such
+    ambiguity to resolve, and requiring it anyway means a real scan reading
+    fewer segments than the tag's full printed line (the physical barcode
+    symbol may not encode every trailing segment) would otherwise fail to
+    find *anything* in the POS masterlist — including a perfectly usable
+    partial BRD_CODE — the same way a bag or apparel PDF scan reliably does.
+
+    Returns ``None`` if neither the barcode nor the text contains a
+    recognizable barcode line."""
     barcode = (barcode or "").strip()
     body = text or ""
     combined = f"{barcode}\n{body}" if barcode else body
-    return parse_apparel_text(combined, page_number=1, size_codes=size_codes, method="live-scan")
+    return parse_apparel_text(
+        combined,
+        page_number=1,
+        size_codes=size_codes,
+        method="live-scan",
+        known_barcode_idx=0 if barcode else None,
+    )

@@ -353,6 +353,24 @@ result against the POS masterlist the same way
 (`apparel_validation.validate_apparel_page_row`). There's no filename here,
 so the filename date-code cross-check is skipped rather than failed.
 
+Unlike the PDF flow — which has to *discover* which of several ambiguous
+lines on the page is the barcode line, by checking each one against
+`full_line_re()`'s strict shape (at least 6 hyphen-separated segments) —
+a scanned/typed barcode is unambiguous: it's already in its own field, so
+`parse_apparel_text`'s `known_barcode_idx` parameter tells it to trust that
+line directly instead of re-deriving it via the same regex. That matters in
+practice: the barcode *symbol* on a tag doesn't necessarily encode every
+segment of the human-readable line printed under it (it may stop short of
+the trailing SKU/SUP_CODE/serial segments), and requiring the full shape
+would make a real scan that reads fewer segments fail to find *anything* in
+the POS masterlist — including a perfectly usable partial BRD_CODE.
+`leading_segments`/`segment` already degrade to `None` for whichever
+trailing segments a shorter scan doesn't have (surfaced as blank cells and
+warnings, e.g. "Could not read barcode segment 6 (SUP_CODE)"), and the
+masterlist lookup itself only needs `HT_BRAND_CODE_SEGMENT_COUNT` (default
+3) segments to find the row — so even a 3-4 segment scan still locates it,
+same as a bag or apparel PDF scan reliably does.
+
 The result is persisted to its own `backend/data/live_apparel_scans.csv` /
 `GET /api/live-apparel-scans`, shown in the UI as its own "Scanned hangtag
 barcode history" table right below the live-scan panel — kept separate from
@@ -361,15 +379,6 @@ principle as bags vs. apparel above: each capture method gets its own
 history so they never mix, even though both write the same
 `ApparelPageRow`/`ApparelPageValidationResult` shape via the same
 `ApparelPageRowRepository` class, just pointed at a different file.
-
-> **Note:** this assumes the tag's printed barcode line (e.g.
-> `M-1304-KHA-1-040J2600-SWD122-0001398`) is itself what the barcode symbol
-> encodes — true for Code 128 and similar alphanumeric symbologies, which
-> apparel hangtags commonly use. If a real tag's barcode instead encodes a
-> different, shorter value (e.g. just the trailing numeric SKU), the scanned
-> value won't match the barcode-line shape the parser expects — paste the
-> printed line into the barcode field by hand in that case, or share a
-> sample tag so the decode step can be adjusted.
 
 ## API
 

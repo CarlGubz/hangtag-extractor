@@ -115,12 +115,30 @@ def parse_apparel_text(
     page_number: int,
     size_codes: SizeCodeStore,
     method: str = "text-layer",
+    known_barcode_idx: Optional[int] = None,
 ) -> Optional[ApparelPageRow]:
     """Parse one block of apparel-tag text (a PDF page's text layer/OCR
     output, or a live camera-scan + pasted-text combo — see
     :mod:`live_apparel_scan`) into an :class:`ApparelPageRow`, anchored on
     the barcode line and the SRP line as described in the module docstring.
-    Returns ``None`` if no line matches the expected barcode shape."""
+
+    ``known_barcode_idx``, when given, is the (0-indexed, post-split) line
+    that *is* the barcode line — skips searching for one via
+    ``full_line_re()`` entirely. That search exists to *discover* which of
+    several ambiguous lines is the barcode when scanning a PDF page; a live
+    barcode scan has no such ambiguity (the user scanned it into its own
+    field), and demanding it additionally match ``full_line_re()``'s strict
+    shape (at least 6 hyphen-separated segments) means a real scan that
+    reads fewer segments than the tag's full printed line — the physical
+    barcode symbol itself may not encode every trailing segment — fails to
+    parse at all, when a shorter BRD_CODE-only prefix would still be enough
+    for a useful masterlist lookup. With ``known_barcode_idx`` set, whatever
+    that line contains is trusted outright; ``leading_segments``/``segment``
+    below already degrade to ``None`` gracefully for whichever trailing
+    segments aren't present, rather than requiring all of them up front.
+
+    Returns ``None`` if no line matches the expected barcode shape (or, with
+    ``known_barcode_idx`` set, if that index is out of range)."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if not lines:
         return None
@@ -131,12 +149,17 @@ def parse_apparel_text(
 
     barcode_idx: Optional[int] = None
     full_line: Optional[str] = None
-    barcode_re = full_line_re()
-    for i, ln in enumerate(lines):
-        if barcode_re.match(ln.upper()):
-            barcode_idx = i
-            full_line = ln.upper()
-            break
+    if known_barcode_idx is not None:
+        if 0 <= known_barcode_idx < len(lines):
+            barcode_idx = known_barcode_idx
+            full_line = lines[barcode_idx].upper()
+    else:
+        barcode_re = full_line_re()
+        for i, ln in enumerate(lines):
+            if barcode_re.match(ln.upper()):
+                barcode_idx = i
+                full_line = ln.upper()
+                break
 
     if barcode_idx is None:
         return None
