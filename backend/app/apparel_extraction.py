@@ -55,6 +55,12 @@ from .tag_parsing import (
 
 logger = logging.getLogger(__name__)
 
+# Shared with apparel_validation.py, which strips this specific warning
+# once a masterlist match shows SIZE genuinely doesn't apply to this
+# BRD_CODE (a bag) — a bare string literal duplicated in both places would
+# silently stop matching if either one's wording ever drifted.
+SIZE_NOT_FOUND_WARNING = "Could not find a line matching a known SIZE label (see reference/SWD-Hangtag-Format-SIZE.csv)."
+
 
 def extract_apparel_pages(
     pdf_bytes: bytes,
@@ -288,7 +294,7 @@ def parse_apparel_text(
     if not srp:
         warnings.append("Could not find a price line (e.g. 'PHP 1,200').")
     if not size:
-        warnings.append("Could not find a line matching a known SIZE label (see reference/SWD-Hangtag-Format-SIZE.csv).")
+        warnings.append(SIZE_NOT_FOUND_WARNING)
 
     return ApparelPageRow(
         page_number=page_number,

@@ -36,9 +36,10 @@ import re
 import unicodedata
 from typing import Optional
 
+from .apparel_extraction import SIZE_NOT_FOUND_WARNING
 from .barcode_validation import MasterlistStore, select_best_match
 from .config import settings
-from .schemas import ApparelPageRow, ApparelPageValidationResult
+from .schemas import ApparelPageRow, ApparelPageValidationResult, MasterlistMatch
 from .size_code import SizeCodeStore
 from .tag_parsing import normalize_quotes
 
@@ -94,6 +95,32 @@ def row_field(row: dict, *names: str) -> Optional[str]:
         if v:
             return v.strip()
     return None
+
+
+def is_size_applicable(match: Optional[MasterlistMatch]) -> bool:
+    """False when the matched masterlist row's own SIZE column is "0" (or
+    blank) — this POS's way of marking "not applicable", i.e. this BRD_CODE
+    is actually a *bag*, which never carries a SIZE at all (see the SIZE
+    section of the module docstring). True when there's no match yet to go
+    on (nothing to rule SIZE out with) or the row genuinely has a real
+    SIZE-SKU code on file."""
+    if match is None:
+        return True
+    ml_size = (row_field(match.row, *settings.size_columns) or "").strip().upper()
+    return ml_size not in ("", "0")
+
+
+def drop_size_warning_if_not_applicable(row: ApparelPageRow, match: Optional[MasterlistMatch]) -> ApparelPageRow:
+    """Once the masterlist match shows a tag's BRD_CODE is actually a bag —
+    SIZE not applicable at all — apparel_extraction.py's "no SIZE line
+    found" warning stops being useful information and starts reading like a
+    real problem when it isn't one (this is exactly what a bag tag is
+    supposed to look like: no SIZE, ever). Strips just that one warning in
+    that case; every other warning is left alone. A no-op when SIZE does
+    apply, or the row never carried that warning to begin with."""
+    if is_size_applicable(match) or SIZE_NOT_FOUND_WARNING not in row.warnings:
+        return row
+    return row.model_copy(update={"warnings": [w for w in row.warnings if w != SIZE_NOT_FOUND_WARNING]})
 
 
 def validate_apparel_page_row(
@@ -178,10 +205,10 @@ def validate_apparel_page_row(
         # This makes the live-scan / apparel-upload flows flexible about
         # which family a given BRD_CODE actually belongs to — no need to
         # know ahead of time; the masterlist row itself says so.
-        ml_size_norm = (ml_size or "").strip().upper()
-        if ml_size_norm in ("", "0"):
+        if not is_size_applicable(match):
             size_match = True
         else:
+            ml_size_norm = (ml_size or "").strip().upper()
             tag_sku = size_codes.to_sku(page.size)
             size_match = (
                 (bool(tag_sku) and ml_size_norm == tag_sku.strip().upper())

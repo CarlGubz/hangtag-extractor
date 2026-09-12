@@ -330,6 +330,18 @@ PDF upload by mistake — same masterlist, same BRD_CODE lookup either way)
 check out cleanly through this same apparel-shaped validation path, with no
 need to know ahead of time which family a given code belongs to.
 
+That same flexibility also covers extraction's own "no SIZE line found"
+warning (`apparel_extraction.SIZE_NOT_FOUND_WARNING`) — accurate for a real
+apparel item genuinely missing its size, but misleading for a bag, which is
+never going to have a SIZE line to find in the first place; seeing it would
+read as "still checking for size" even though `size_match` is already
+correctly `True`. Once the masterlist match confirms SIZE doesn't apply
+(`apparel_validation.is_size_applicable`), `drop_size_warning_if_not_applicable`
+strips just that one warning from the row before it's returned or stored —
+every other warning (missing item name, missing price, etc.) is left alone,
+and the warning stays for a real apparel item that's actually missing its
+size.
+
 This is also exactly the field that makes apparel's BRD_CODE lookup pick a
 specific row rather than just the first match under the shared prefix — see
 **POS masterlist validation** above (`select_best_match()`): without it,

@@ -39,7 +39,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .apparel_extraction import extract_apparel_pages
 from .apparel_page_storage import ApparelPageRowRepository
-from .apparel_validation import row_field, validate_apparel_page_row
+from .apparel_validation import drop_size_warning_if_not_applicable, row_field, validate_apparel_page_row
 from .barcode_validation import MasterlistStore
 from .config import settings
 from .date_code import DateCodeStore
@@ -159,6 +159,11 @@ async def extract_apparel_pages_endpoint(file: UploadFile = File(...)) -> MultiP
     rows: list[ApparelPageExtractionRow] = []
     for page_row in page_rows:
         validation = validate_apparel_page_row(page_row, masterlist, size_codes, filename_code)
+        # Once the masterlist match shows this BRD_CODE is actually a bag
+        # (no SIZE at all — see apparel_validation.py), the extraction-time
+        # "no SIZE line found" warning is no longer a real problem; drop it
+        # rather than have it read like one.
+        page_row = drop_size_warning_if_not_applicable(page_row, validation.masterlist_match)
         apparel_page_repository.add(page_row, validation, filename)
         rows.append(ApparelPageExtractionRow(row=page_row, validation=validation))
 
@@ -196,6 +201,11 @@ def scan_apparel_barcode_endpoint(payload: LiveApparelScanRequest) -> LiveAppare
     # validate_apparel_page_row handles a None filename_date_code by skipping
     # that check rather than failing it (same as apparel PDF pages already do).
     validation = validate_apparel_page_row(row, masterlist, size_codes, None)
+    # Once the masterlist match shows this BRD_CODE is actually a bag (no
+    # SIZE at all — see apparel_validation.py), the "no SIZE line found"
+    # warning below is no longer a real problem; drop it rather than have
+    # it read like one.
+    row = drop_size_warning_if_not_applicable(row, validation.masterlist_match)
     live_apparel_scan_repository.add(row, validation, LIVE_SCAN_SOURCE_LABEL)
     return LiveApparelScanResponse(row=row, validation=validation, warnings=list(row.warnings))
 
