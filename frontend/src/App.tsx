@@ -4,12 +4,14 @@ import PageRecordsTable from "./components/PageRecordsTable";
 import ApparelPanel from "./components/ApparelPanel";
 import ApparelRecordsTable from "./components/ApparelRecordsTable";
 import LiveApparelScanPanel from "./components/LiveApparelScanPanel";
-import { fetchPageExtractions, fetchApparelPageExtractions } from "./api";
+import LiveApparelScanRecordsTable from "./components/LiveApparelScanRecordsTable";
+import { fetchPageExtractions, fetchApparelPageExtractions, fetchLiveApparelScans } from "./api";
 import type { PageExtractionCsvRow, ApparelPageExtractionCsvRow } from "./types";
 
 export default function App() {
   const [pageRecords, setPageRecords] = useState<PageExtractionCsvRow[]>([]);
   const [apparelRecords, setApparelRecords] = useState<ApparelPageExtractionCsvRow[]>([]);
+  const [liveScanRecords, setLiveScanRecords] = useState<ApparelPageExtractionCsvRow[]>([]);
 
   async function loadPageRecords() {
     try {
@@ -29,9 +31,19 @@ export default function App() {
     }
   }
 
+  async function loadLiveScanRecords() {
+    try {
+      const res = await fetchLiveApparelScans();
+      setLiveScanRecords(res.records);
+    } catch {
+      /* table just stays as-is on a transient error */
+    }
+  }
+
   useEffect(() => {
     loadPageRecords();
     loadApparelRecords();
+    loadLiveScanRecords();
   }, []);
 
   return (
@@ -49,8 +61,9 @@ export default function App() {
 
       <div className="eyebrow" style={{ margin: "32px 0 8px" }}>Apparel</div>
       <ApparelPanel onScanned={loadApparelRecords} />
-      <LiveApparelScanPanel onScanned={loadApparelRecords} />
       <ApparelRecordsTable records={apparelRecords} onRefresh={loadApparelRecords} />
+      <LiveApparelScanPanel onScanned={loadLiveScanRecords} />
+      <LiveApparelScanRecordsTable records={liveScanRecords} onRefresh={loadLiveScanRecords} />
     </div>
   );
 }

@@ -76,6 +76,12 @@ class Settings(BaseSettings):
     # the known labels in the SIZE reference CSV.
     apparel_page_extractions_csv: Path = BASE_DIR / "data" / "apparel_page_extractions.csv"
 
+    # --- Live apparel barcode check (camera scan + pasted text, no PDF) -----
+    # Same row shape as the apparel PDF flow above (see live_apparel_scan.py),
+    # but its own CSV/history — kept separate so a live counter check never
+    # mixes into the PDF-upload scan history, same as bags vs. apparel above.
+    live_apparel_scans_csv: Path = BASE_DIR / "data" / "live_apparel_scans.csv"
+
     # --- Web ---------------------------------------------------------------
     cors_origins: List[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 

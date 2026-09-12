@@ -34,7 +34,8 @@ hangtag-sku-extractor/
 │   │   ├── schemas.py / config.py
 │   ├── data/
 │   │   ├── page_extractions.csv             bag scan results (created at runtime)
-│   │   ├── apparel_page_extractions.csv     apparel scan results (created at runtime)
+│   │   ├── apparel_page_extractions.csv     apparel PDF scan results (created at runtime)
+│   │   ├── live_apparel_scans.csv           live barcode-check results (created at runtime)
 │   │   ├── pos-masterlist-data-tracker.csv  BRD_CODE lookup for masterlist validation
 │   │   └── reference/*.csv                  quarter/month/year date-code + SIZE lookups
 │   └── .dockerignore
@@ -298,12 +299,14 @@ result against the POS masterlist the same way
 (`apparel_validation.validate_apparel_page_row`). There's no filename here,
 so the filename date-code cross-check is skipped rather than failed.
 
-The result is stored in the same `backend/data/apparel_page_extractions.csv`
-/ history table as PDF-scanned apparel pages, with `source_filename` set to
-`"Live scan"` so the two are easy to tell apart in the history — this is
-deliberately the *same* history as the PDF flow (not a separate one) since
-both are just apparel-tag checks against the same masterlist, one page (or
-tag) at a time either way.
+The result is persisted to its own `backend/data/live_apparel_scans.csv` /
+`GET /api/live-apparel-scans`, shown in the UI as its own "Scanned hangtag
+barcode history" table right below the live-scan panel — kept separate from
+the apparel PDF upload history (`apparel_page_extractions.csv`), same
+principle as bags vs. apparel above: each capture method gets its own
+history so they never mix, even though both write the same
+`ApparelPageRow`/`ApparelPageValidationResult` shape via the same
+`ApparelPageRowRepository` class, just pointed at a different file.
 
 > **Note:** this assumes the tag's printed barcode line (e.g.
 > `M-1304-KHA-1-040J2600-SWD122-0001398`) is itself what the barcode symbol
@@ -323,6 +326,7 @@ tag) at a time either way.
 | POST   | `/api/extract-apparel-pages`  | Upload a multi-page apparel PDF → scan every page (incl. SIZE), validate, store |
 | GET    | `/api/apparel-page-extractions` | List stored apparel scan results (newest first) |
 | POST   | `/api/scan-apparel-barcode`   | Live single-tag check: camera-scanned barcode + pasted tag text → validate, store |
+| GET    | `/api/live-apparel-scans`     | List stored live-scan results (newest first)     |
 | GET    | `/api/masterlist`             | POS masterlist status (brand codes loaded)       |
 | POST   | `/api/masterlist/reload`      | Re-scan the POS masterlist CSV and the quarter/month/year/SIZE reference CSVs |
 | GET    | `/api/health`                 | Liveness probe                                   |
@@ -413,8 +417,8 @@ WantedBy=multi-user.target
 ```
 
 `User=www-data` needs write access to `backend/data/` (that's where
-`page_extractions.csv`, `apparel_page_extractions.csv`, and the reference
-CSVs live) —
+`page_extractions.csv`, `apparel_page_extractions.csv`, `live_apparel_scans.csv`,
+and the reference CSVs live) —
 `sudo chown -R www-data:www-data /var/www/hangtag-extractor/backend/data`.
 Then:
 
@@ -507,19 +511,19 @@ event, and isn't shared between instances if you ever scale beyond one.
 `backend/data/pos-masterlist-data-tracker.csv` and `backend/data/reference/*.csv`
 are fine — they're read-only reference data baked into the image at build
 time from what's in the repo, so they come back every time regardless. But
-**`backend/data/page_extractions.csv` and
-`backend/data/apparel_page_extractions.csv` — the actual scan histories —
-do not survive a redeploy.** Every `git push` (with `deploy_on_push: true`)
-silently resets both to empty.
+**`backend/data/page_extractions.csv`, `backend/data/apparel_page_extractions.csv`,
+and `backend/data/live_apparel_scans.csv` — the actual scan histories — do
+not survive a redeploy.** Every `git push` (with `deploy_on_push: true`)
+silently resets all three to empty.
 
 That's acceptable for evaluating the app or low-stakes use, but not for
 anything you need a durable audit trail from. Before relying on this in
 production, do one of:
 
-- **Export before every deploy**: `GET /api/page-extractions` and
-  `GET /api/apparel-page-extractions` return everything currently stored —
-  script a pull of both into your own storage as part of your deploy
-  process.
+- **Export before every deploy**: `GET /api/page-extractions`,
+  `GET /api/apparel-page-extractions`, and `GET /api/live-apparel-scans`
+  return everything currently stored — script a pull of all three into your
+  own storage as part of your deploy process.
 - **Migrate to a database**: attach a
   [DigitalOcean Managed Database](https://docs.digitalocean.com/products/app-platform/how-to/store-data/)
   (Postgres) as a `databases` entry in `.do/app.yaml` and swap

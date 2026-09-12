@@ -171,3 +171,11 @@ export interface LiveApparelScanResponse {
   validation: ApparelPageValidationResult;
   warnings: string[];
 }
+
+// GET /api/live-apparel-scans — same CSV row shape as the apparel PDF flow
+// (live_apparel_scan_repository is the same ApparelPageRowRepository class,
+// just pointed at its own file), so it reuses ApparelPageExtractionCsvRow.
+export interface LiveApparelScansResponse {
+  count: number;
+  records: ApparelPageExtractionCsvRow[];
+}

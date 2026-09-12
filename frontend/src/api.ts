@@ -2,6 +2,7 @@ import type {
   ApparelPageExtractionsResponse,
   LiveApparelScanRequest,
   LiveApparelScanResponse,
+  LiveApparelScansResponse,
   MultiPageApparelExtractionResponse,
   MultiPageExtractionResponse,
   PageExtractionsResponse,
@@ -52,4 +53,9 @@ export async function scanApparelBarcode(payload: LiveApparelScanRequest): Promi
     body: JSON.stringify(payload),
   });
   return handle<LiveApparelScanResponse>(res);
+}
+
+export async function fetchLiveApparelScans(): Promise<LiveApparelScansResponse> {
+  const res = await fetch("/api/live-apparel-scans");
+  return handle<LiveApparelScansResponse>(res);
 }

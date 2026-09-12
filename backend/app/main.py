@@ -17,8 +17,10 @@ GET  /api/apparel-page-extractions  List everything stored by
 POST /api/scan-apparel-barcode  Live single-tag check, no PDF: a barcode
                         decoded by the browser's camera + the rest of the
                         tag's text typed/pasted -> one row, checked against
-                        the POS masterlist the same way, stored alongside
-                        the apparel PDF scan history.
+                        the POS masterlist the same way, stored in its own
+                        history (kept separate from the apparel PDF scans).
+GET  /api/live-apparel-scans  List everything stored by
+                        /api/scan-apparel-barcode.
 GET  /api/masterlist    POS masterlist status (brand-code prefixes loaded).
 POST /api/masterlist/reload  Re-scan the POS masterlist CSV and the
                         quarter/month/year/size reference CSVs.
@@ -75,6 +77,9 @@ masterlist = MasterlistStore(
 )
 page_repository = PageRowRepository(settings.page_extractions_csv)
 apparel_page_repository = ApparelPageRowRepository(settings.apparel_page_extractions_csv)
+# Same repository class (it's generic over the CSV path/row shape already),
+# pointed at its own file — live scans never mix into the PDF scan history.
+live_apparel_scan_repository = ApparelPageRowRepository(settings.live_apparel_scans_csv)
 
 
 @app.get("/api/health")
@@ -186,8 +191,14 @@ def scan_apparel_barcode_endpoint(payload: LiveApparelScanRequest) -> LiveAppare
     # validate_apparel_page_row handles a None filename_date_code by skipping
     # that check rather than failing it (same as apparel PDF pages already do).
     validation = validate_apparel_page_row(row, masterlist, size_codes, None)
-    apparel_page_repository.add(row, validation, LIVE_SCAN_SOURCE_LABEL)
+    live_apparel_scan_repository.add(row, validation, LIVE_SCAN_SOURCE_LABEL)
     return LiveApparelScanResponse(row=row, validation=validation, warnings=list(row.warnings))
+
+
+@app.get("/api/live-apparel-scans")
+def list_live_apparel_scans() -> dict:
+    items = list(reversed(live_apparel_scan_repository.list()))  # newest first
+    return {"count": len(items), "records": items}
 
 
 @app.get("/api/masterlist")

@@ -9,6 +9,7 @@ venv/
 backend/data/extracted_skus.csv
 backend/data/page_extractions.csv
 backend/data/apparel_page_extractions.csv
+backend/data/live_apparel_scans.csv
 
 # Node
 node_modules/
