@@ -81,6 +81,7 @@ from .tag_parsing import (
     line_at_offset,
     ocr_page_text,
     segment,
+    split_merged_price_lines,
 )
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,11 @@ def _parse_page(text: str, page_number: int, method: str = "text-layer") -> Opti
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if not lines:
         return None
+    # A bare-bones layout can run the item name straight into its price on
+    # one extracted line (e.g. "Eiden Sling PHP1,500") — split that apart
+    # first so the SRP anchor below still finds it. See
+    # split_merged_price_lines's docstring.
+    lines = split_merged_price_lines(lines)
 
     barcode_idx: Optional[int] = None
     full_line: Optional[str] = None
@@ -199,6 +205,28 @@ def _parse_page(text: str, page_number: int, method: str = "text-layer") -> Opti
             dep_idx = idx
             dep_desc = lines[idx]
             break
+
+    # "Leading block" layout: a plain tag with no design beyond the barcode
+    # and the fields themselves can print DEP_DESC / ITEM NAME / SRP / COLOR
+    # as one consecutive block *before* the barcode line — with item name
+    # right *before* SRP, not after (e.g. "Unisex" / "Eiden Sling" /
+    # "PHP1,500" / "Black" / <barcode>). The primary SRP+1 anchor above then
+    # lands item name directly on the line right before the barcode —
+    # leaving no room for COLOR in between — which never happens in any
+    # known-good layout (there's always at least one field between item name
+    # and the barcode there). That collision is the signal this layout is in
+    # play; re-derive all three from SRP's position instead: item = SRP-1,
+    # dep_desc = SRP-2, color = SRP+1. Only kicks in when there's room for a
+    # leading DEP_DESC line before item (srp_idx >= 2) and SRP itself
+    # precedes the barcode.
+    if item_idx == barcode_idx - 1 and srp_idx is not None and srp_idx < barcode_idx and srp_idx >= 2:
+        item_idx, item_name = srp_idx - 1, lines[srp_idx - 1]
+        dep_idx, dep_desc = srp_idx - 2, lines[srp_idx - 2]
+        if srp_idx + 1 < len(lines) and srp_idx + 1 != barcode_idx:
+            color_idx, color = srp_idx + 1, lines[srp_idx + 1]
+        else:
+            color_idx, color = None, None
+
     if dep_desc is None:
         dep_desc = line_at_offset(lines, barcode_idx, settings.page_dep_desc_line_offset)
 

@@ -24,13 +24,81 @@ logger = logging.getLogger(__name__)
 # A price line, e.g. "PHP 1,200" or "₱1,200.00". Requires a leading digit
 # (not just commas) right after the currency marker.
 SRP_RE = re.compile(r"^(?:PHP|₱)\s*(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
+# Same price shape, but without the "^" anchor — used only to *find* a price
+# embedded partway through a line (see split_merged_price_lines below); "^"
+# would also block re.search() from matching anywhere but the very start,
+# same as re.match(), since Python only lifts that for re.MULTILINE mode.
+_SRP_ANYWHERE_RE = re.compile(r"(?:PHP|₱)\s*(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
 QUARTER_TOKEN_RE = re.compile(r"^Q[1-4]$", re.IGNORECASE)
 YEAR_TOKEN_RE = re.compile(r"^(?:19|20)\d{2}$")
+
+# A hangtag's PDF text often uses "smart"/typographic quotes (e.g. "Men's" as
+# U+2019, not a plain apostrophe) while a hand-typed POS masterlist CSV
+# almost always uses the plain ASCII ones — comparing them without
+# normalizing first fails at the very character an otherwise-identical
+# string differs on. NFKC (used alongside this in every _norm() below)
+# does *not* fold these: U+2019 and U+0027 aren't Unicode compatibility
+# equivalents of each other, just visually similar.
+_QUOTE_TRANSLATION = str.maketrans({
+    "‘": "'",  # ‘ LEFT SINGLE QUOTATION MARK
+    "’": "'",  # ’ RIGHT SINGLE QUOTATION MARK (the common "smart apostrophe")
+    "‚": "'",  # ‚ SINGLE LOW-9 QUOTATION MARK
+    "‛": "'",  # ‛ SINGLE HIGH-REVERSED-9 QUOTATION MARK
+    "′": "'",  # ′ PRIME
+    "“": '"',  # “ LEFT DOUBLE QUOTATION MARK
+    "”": '"',  # ” RIGHT DOUBLE QUOTATION MARK
+    "„": '"',  # „ DOUBLE LOW-9 QUOTATION MARK
+    "″": '"',  # ″ DOUBLE PRIME
+})
+
+
+def normalize_quotes(value: str) -> str:
+    """Fold typographic quote/apostrophe variants to their plain ASCII
+    equivalents (see ``_QUOTE_TRANSLATION`` above)."""
+    return value.translate(_QUOTE_TRANSLATION)
+
+
+def split_merged_price_lines(lines: List[str]) -> List[str]:
+    """Split out an SRP price that's stuck onto the *end* of another field's
+    line instead of having a line of its own.
+
+    A plain, no-frills tag layout (just the field text plus the barcode —
+    no other design elements) can render the item name and its price close
+    enough together that PyMuPDF's text extraction returns them as one
+    line, e.g. ``"Eiden Sling PHP1,500"`` instead of two separate lines
+    ``"Eiden Sling"`` / ``"PHP1,500"``. Every anchor below keys off SRP being
+    its *own* line — ``SRP_RE`` only matches at the very start of a line —
+    so a merged line like that makes SRP invisible entirely, which then
+    cascades into every other field: item name and color both end up
+    reading that one merged line's full garbage text, and DEP_DESC gets
+    dragged off onto some unrelated adjacent line trying to compensate.
+
+    So before any anchor runs, every line is checked for an embedded price
+    that *isn't* already at the start (``SRP_RE.search`` finding a match
+    past position 0) and split into two: the text before the price, and the
+    price itself. Downstream, that's indistinguishable from a tag whose
+    price genuinely had its own line to begin with — the normal SRP anchor
+    (and everything relative to it) just works.
+    """
+    result: List[str] = []
+    for ln in lines:
+        if SRP_RE.match(ln):
+            result.append(ln)  # already its own clean price line
+            continue
+        m = _SRP_ANYWHERE_RE.search(ln)
+        if m and m.start() > 0:
+            before = ln[: m.start()].strip()
+            if before:
+                result.append(before)
+            result.append(ln[m.start():].strip())
+        else:
+            result.append(ln)
+    return result
 
 
 def norm(value: Optional[str]) -> str:
     """Case-insensitive, whitespace-trimmed comparison key."""
-    return (value or "").strip().casefold()
+    return normalize_quotes((value or "").strip().casefold())
 
 
 def word_prefix_match(a: str, b: str) -> bool:

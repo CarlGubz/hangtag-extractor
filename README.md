@@ -90,19 +90,18 @@ Platform); the manual barcode text field still works everywhere regardless.
 
 Some tag families print `COLOR` / `DEP_DESC` / `SRP` / `ITEM NAME` / the
 barcode line / `SUP_CODE` as real PDF text, one page per color variant — but
-the line order isn't fixed, even within the same tag family. Three real
-layouts observed so far (same 8 logical lines each time — 3 header lines,
-then SRP/ITEM/COLOR/DEP_DESC/barcode in some order):
+the line order isn't fixed, even within the same tag family. Four real
+layouts observed so far:
 
 ```
-PHP 1,200                    PHP 1,750                    Chamoise
-DVL Mini Clutch Sling        Keanu Tote                    Unisex
-Black                        Black                          U-1248-CMS-0-...-SWD031-...
-U-443-BLK-0-...-SWD031-...   Unisex                          PHP 850
-Unisex                       U-1266-BLK-0-...-SWD027-...     Mara Sleeve
+PHP 1,200                    PHP 1,750                    Chamoise                      Unisex
+DVL Mini Clutch Sling        Keanu Tote                    Unisex                        Eiden Sling PHP1,500
+Black                        Black                          U-1248-CMS-0-...-SWD031-...   Black
+U-443-BLK-0-...-SWD031-...   Unisex                          PHP 850                       U-1313-BLK-0-...-SWD118-...
+Unisex                       U-1266-BLK-0-...-SWD027-...     Mara Sleeve                   MADE IN THE PHILIPPINES
 
-(SRP, ITEM, COLOR,           (SRP, ITEM, COLOR,             (COLOR, DEP_DESC,
- barcode, DEP_DESC)           DEP_DESC, barcode)              barcode, SRP, ITEM)
+(SRP, ITEM, COLOR,           (SRP, ITEM, COLOR,             (COLOR, DEP_DESC,             (DEP_DESC, ITEM+SRP,
+ barcode, DEP_DESC)           DEP_DESC, barcode)              barcode, SRP, ITEM)            COLOR, barcode)
 ```
 
 So `POST /api/extract-pages` (`page_extraction.py`) doesn't rely on a fixed
@@ -114,9 +113,32 @@ regexes find regardless of position, and reads everything else relative to
 | ----------- | ---------------------------------------------------------------------------- |
 | BRD_CODE    | leading segments of the barcode line before the SKU segment, e.g. `U-443-BLK-0` |
 | SUP_CODE    | barcode line segment `date_code_segment_index`, e.g. `SWD031`               |
-| Item name   | the line immediately after the SRP line (`PHP <amount>`) — true in all three layouts above, even the third where SRP sits near the *end* |
+| Item name   | the line immediately after the SRP line (`PHP <amount>`) — true in layouts 1-3 above, even the third where SRP sits near the *end*; falls back to the line immediately *before* SRP for layout 4 (see below) |
 | DEP_DESC    | whichever line next to the barcode line (before *or* after) isn't already the SRP/item/color line |
-| Color       | first tried as the line right after item name (works for the first two layouts); when that's out of range, instead the line right *before* whichever of {barcode line, DEP_DESC line} comes first — true in all three layouts, since color always immediately precedes that pair |
+| Color       | first tried as the line right after item name (works for layouts 1-2); when that's out of range, instead the line right *before* whichever of {barcode line, DEP_DESC line} comes first — true in layouts 1-3, since color always immediately precedes that pair |
+
+**Layout 4 — "leading block", no design beyond the barcode and the fields
+themselves:** a plain tag with nothing but the field text and the barcode
+graphic can print `DEP_DESC` / `ITEM NAME` / `SRP` / `COLOR` as one
+consecutive block *before* the barcode line, with item name right *before*
+SRP instead of after — and PyMuPDF's text extraction can even run item name
+and price together onto one raw line (`"Eiden Sling PHP1,500"`) since
+they're visually close together, which would otherwise hide SRP from the
+`^PHP`-anchored regex entirely. Handled in two steps:
+
+1. **`tag_parsing.split_merged_price_lines`** — before any anchor runs,
+   every line is checked for an SRP-shaped price *embedded* partway through
+   it (not just at the start) and split into two: the text before the
+   price, and the price itself. Downstream, that's indistinguishable from a
+   tag whose price genuinely had its own line — the normal SRP anchor just
+   works.
+2. With SRP now a clean line of its own: the primary "item = SRP+1" anchor
+   lands item name directly on the line right before the barcode, leaving
+   no room for a COLOR line in between — which never happens in layouts
+   1-3 (there's always at least one field between item name and the
+   barcode there). That collision is the signal layout 4 is in play, and
+   triggers re-deriving all three from SRP's position instead: item =
+   SRP-1, `DEP_DESC` = SRP-2, color = SRP+1.
 
 If none of that resolves a field (e.g. no SRP line at all — some layout not
 yet seen), the configured line offsets (`page_item_name_line_offset` etc.)
@@ -130,6 +152,10 @@ same line-parsing logic above. Each row's `method` says which path it came
 from (`"text-layer"` or `"ocr"`) — tune `HT_PAGE_OCR_PSM` if that layout
 needs different Tesseract segmentation than the default (a single block of
 text).
+
+The barcode/SRP-splitting/layout-4 logic is shared with the apparel flow
+below via `tag_parsing.py` and `apparel_extraction.parse_apparel_text` — a
+fix to how either flow reads a layout benefits both at once.
 
 ### Filename date-code conversion
 
@@ -177,22 +203,39 @@ Each row is checked against the POS masterlist (`page_validation.py`):
 BRD_CODE locates the row (leading segments of the barcode line, matched
 against the masterlist's `BRD_CODE` column — its values are usually a few
 segments longer, so this matches on the *leading* segments, not full
-equality), then that row's `COLOR` / `DEP_DESC` / `UPRICE` / `SUP_CODE` are
-compared for an exact (case-insensitive / numeric) match — the tag's
-printed price (still labeled `SRP`, since that's what's printed on the tag)
-is checked against the masterlist's **`UPRICE`** column rather than its own
-`SRP` column, since those two can genuinely differ per row (e.g. a bundle
-price) and `UPRICE` is what's actually charged. Unicode ligatures are
-normalized first, so a PDF glyph like "Aﬀogato" still matches masterlist
-"Affogato" — and `ITEM NAME` for a case-insensitive **whole-word prefix**
-match either way (masterlist names sometimes carry a trailing suffix the
-tag doesn't print, e.g. tag "DVL Mini Clutch Sling" vs. masterlist "DVL
-Mini Clutch Sling Bag" — the tag's name is a whole-word prefix of the
-masterlist's). This is deliberately *not* plain substring containment: tag
-"Keanu Tote" must not match masterlist "Mini Keanu Tote" just because it
-appears inside it — that's a different, unrelated product (a Mini variant
-with its own BRD_CODE), and a tag whose BRD_CODE points at it instead is
-exactly the kind of wrong-code case this check exists to catch.
+equality). More than one masterlist row can share that shorter, indexed
+prefix — apparel is the common case: the masterlist lists one row per SIZE,
+with the SIZE-SKU digit as `BRD_CODE`'s own trailing segment (e.g.
+`M-1303-CLT-1` .. `M-1303-CLT-6` for SIZE 1..6), so every SIZE variant of one
+item collapses onto the same 3-segment prefix. `select_best_match()`
+(`barcode_validation.py`) disambiguates by preferring whichever candidate's
+own full `BRD_CODE` exactly equals the tag's — the one row this specific tag
+actually corresponds to — falling back to the first indexed match only if
+none matches exactly. Once the right row is picked, that row's `COLOR` /
+`DEP_DESC` / `UPRICE` / `SUP_CODE` are compared — the tag's printed price
+(still labeled `SRP`, since that's what's printed on the tag) is checked
+against the masterlist's **`UPRICE`** column rather than its own `SRP`
+column, since those two can genuinely differ per row (e.g. a bundle price)
+and `UPRICE` is what's actually charged (numeric match). `COLOR` / `SUP_CODE`
+are a case-insensitive **exact** match, with Unicode ligatures normalized
+first so a PDF glyph like "Aﬀogato" still matches masterlist "Affogato", and
+typographic quotes folded to plain ASCII first so a tag PDF's "smart"
+apostrophe (e.g. "Men's Apparel" as U+2019) still matches a hand-typed
+masterlist CSV's plain one ("Men's") — NFKC normalization alone doesn't
+cover this, since the two apostrophe characters aren't Unicode compatibility
+equivalents of each other, just visually similar (`tag_parsing.normalize_quotes`) —
+`ITEM NAME` and `DEP_DESC` are instead a case-insensitive **whole-word
+prefix** match either way, since the masterlist sometimes carries a
+different length than the tag: tag ITEM NAME "DVL Mini Clutch Sling" vs.
+masterlist "DVL Mini Clutch Sling Bag" (the tag's name is a whole-word
+prefix of the masterlist's), or tag DEP_DESC "Men's Apparel" vs. masterlist
+"Men's" (here it's the *masterlist's* that's the shorter prefix — either
+side can be the shorter one, both spellings mean the same department). This
+is deliberately *not* plain substring containment: tag "Keanu Tote" must not
+match masterlist "Mini Keanu Tote" just because it appears inside it —
+that's a different, unrelated product (a Mini variant with its own
+BRD_CODE), and a tag whose BRD_CODE points at it instead is exactly the kind
+of wrong-code case this check exists to catch.
 
 `COLOR` / `DEP_DESC` / `SRP` / `SUP_CODE` are blamed only on their own cell
 (`color_match` etc.) — a mismatch there doesn't affect `brand_code_matched`.
@@ -248,12 +291,17 @@ Whichever line SIZE claims is excluded before the item-name/color anchors
 run, so it doesn't shift their "N lines after SRP" offsets the way an
 unaccounted-for extra field otherwise would.
 
-> **Known limitation:** the item-name anchor (inherited from the bag flow)
-> assumes item name sits at-or-after the SRP line, same as every bag layout
-> seen so far. If a real apparel tag instead prints item name *before* SRP,
-> that field will misread — the fix is the same kind of layout-specific
-> tuning the three bag layouts above were built from; if this happens, share
-> a sample PDF so the anchor can be adjusted.
+This also covers an apparel tag with no `SIZE` field at all (some items are
+genuinely sizeless, e.g. a bag-shaped item run through this flow because it
+otherwise fits the same shape) — `SizeCodeStore` finds nothing, `size` stays
+`None`, and `apparel_validation.py` treats a masterlist `SIZE` of `"0"` (or
+blank) — this POS's way of marking "not applicable" — as a match for that,
+rather than flagging a size the tag was never going to print.
+
+Item name sitting *before* SRP instead of after (rather than a bag-specific
+quirk) is now handled the same way as the bag flow's layout 4 above — see
+**"Leading block", no design beyond the barcode and the fields themselves**
+there; the anchor logic is shared via `apparel_extraction.parse_apparel_text`.
 
 ### SIZE vs. the POS masterlist
 
@@ -266,6 +314,12 @@ a particular masterlist row was entered with the label itself rather than
 the code), the raw label is also compared directly. Like `COLOR` / `DEP_DESC`
 / `SRP` / `SUP_CODE`, a `SIZE` mismatch is blamed only on its own cell
 (`size_match`) — it doesn't affect `brand_code_matched`.
+
+This is also exactly the field that makes apparel's BRD_CODE lookup pick a
+specific row rather than just the first match under the shared prefix — see
+**POS masterlist validation** above (`select_best_match()`): without it,
+every SIZE variant of an item would validate against a single masterlist
+row's `SIZE` value instead of its own.
 
 Results are persisted to `backend/data/apparel_page_extractions.csv`, whose
 first six columns are exactly `DEP_DESC | SRP | ITEM NAME | SIZE | COLOR |

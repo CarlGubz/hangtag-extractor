@@ -91,3 +91,37 @@ class MasterlistStore:
 
     def loaded_count(self) -> int:
         return sum(len(rows) for rows in self._index.values())
+
+
+def select_best_match(
+    matches: List[MasterlistMatch], full_brd_code: Optional[str]
+) -> Optional[MasterlistMatch]:
+    """Pick the right row out of :meth:`MasterlistStore.find_brand_code`'s
+    results.
+
+    That lookup indexes the masterlist by only its first
+    ``brand_code_segment_count`` segments (default 3, e.g. "U-443-BLK"), which
+    is *shorter* than the tag's full BRD_CODE (4 segments, e.g.
+    "U-443-BLK-0") — so more than one masterlist row can share that prefix
+    whenever the disambiguating value lives in the 4th segment instead of the
+    first 3. Apparel tags are exactly this case: the masterlist lists one row
+    per SIZE, with the SIZE-SKU digit *as* BRD_CODE's 4th segment (e.g.
+    "M-1303-CLT-1" .. "M-1303-CLT-6" for SIZE 1..6), so every SIZE variant of
+    one item collapses onto the same "M-1303-CLT" index prefix. Blindly using
+    the first match would then validate every SIZE against just one of those
+    rows (whichever loaded first) — wrong for every SIZE but that one.
+
+    So: prefer the match whose own full BRD_CODE exactly equals the tag's —
+    that's the one row this specific tag actually corresponds to. Only falls
+    back to the first indexed match when none matches exactly (e.g. no
+    ``full_brd_code`` to compare, or a masterlist column shorter than 4
+    segments), same as the pre-existing behaviour.
+    """
+    if not matches:
+        return None
+    if full_brd_code:
+        target = full_brd_code.strip().upper()
+        for m in matches:
+            if (m.brd_code or "").strip().upper() == target:
+                return m
+    return matches[0]

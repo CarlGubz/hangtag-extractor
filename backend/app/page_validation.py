@@ -5,24 +5,26 @@ POS masterlist.
    :mod:`barcode_validation`).
 2. That row's ``COLOR`` / ``DEP_DESC`` / ``UPRICE`` / ``ITEM NAME`` / ``SUP_CODE``
    columns are compared against what was printed on the tag:
-   - COLOR / DEP_DESC / SUP_CODE: case-insensitive exact match (Unicode
-     ligatures normalized first, e.g. PDF text "Aﬀogato" vs. masterlist
-     "Affogato").
+   - COLOR / SUP_CODE: case-insensitive exact match (Unicode ligatures
+     normalized first, e.g. PDF text "Aﬀogato" vs. masterlist "Affogato").
    - The tag's printed price (``PageRow.srp``, still labeled SRP since
      that's what's printed on the tag) is checked against the masterlist's
      **UPRICE** column, not its SRP column — the masterlist's SRP and
      UPRICE can genuinely differ per row (e.g. a bundle price), and UPRICE
      is the one that reflects what's actually charged. Numeric match
      (ignores "PHP"/commas/decimals formatting).
-   - ITEM NAME: case-insensitive whole-word prefix match either way, since
-     masterlist item names sometimes carry a trailing suffix the tag doesn't
-     print (e.g. tag "DVL Mini Clutch Sling" vs. masterlist "DVL Mini Clutch
-     Sling Bag" — the tag's name is a whole-word prefix of the masterlist's).
-     Deliberately *not* plain substring containment: "Keanu Tote" must not
-     match masterlist "Mini Keanu Tote" just because it appears inside it —
-     that's a different, unrelated product (a Mini variant with its own
-     BRD_CODE), and the tag's BRD_CODE pointing at it is exactly the kind of
-     wrong-code case this check exists to catch.
+   - ITEM NAME / DEP_DESC: case-insensitive whole-word prefix match either
+     way, since the masterlist sometimes carries a trailing suffix the tag
+     doesn't print — e.g. tag ITEM NAME "DVL Mini Clutch Sling" vs.
+     masterlist "DVL Mini Clutch Sling Bag" (the tag's name is a whole-word
+     prefix of the masterlist's), or tag DEP_DESC "Men's" vs. masterlist
+     "Men's Apparel" (either one can be the shorter side — both spellings
+     mean the same department). Deliberately *not* plain substring
+     containment: "Keanu Tote" must not match masterlist "Mini Keanu Tote"
+     just because it appears inside it — that's a different, unrelated
+     product (a Mini variant with its own BRD_CODE), and the tag's BRD_CODE
+     pointing at it is exactly the kind of wrong-code case this check exists
+     to catch.
 
    COLOR / DEP_DESC / SRP / SUP_CODE are blamed only on their own cell
    (``color_match`` etc.) — a mismatch there doesn't affect
@@ -41,15 +43,18 @@ import re
 import unicodedata
 from typing import Optional
 
-from .barcode_validation import MasterlistStore
+from .barcode_validation import MasterlistStore, select_best_match
 from .config import settings
 from .schemas import PageRow, PageValidationResult
+from .tag_parsing import normalize_quotes
 
 
 def _norm(value: Optional[str]) -> str:
     """Case-insensitive, whitespace-trimmed, and Unicode-normalized (so a
-    ligature glyph like "ﬀ" compares equal to plain "ff")."""
-    return unicodedata.normalize("NFKC", (value or "")).strip().casefold()
+    ligature glyph like "ﬀ" compares equal to plain "ff", and a "smart"
+    apostrophe like tag PDF text's "Men's" compares equal to a POS
+    masterlist CSV's plain-ASCII "Men's")."""
+    return normalize_quotes(unicodedata.normalize("NFKC", (value or "")).strip().casefold())
 
 
 def _norm_amount(value: Optional[str]) -> Optional[float]:
@@ -107,11 +112,14 @@ def validate_page_row(
     # find_brand_code() indexes the masterlist by its own brand_code_segment_count
     # prefix (default 3, e.g. "U-443-BLK"), which is *shorter* than BRD_CODE
     # (4 segments, "U-443-BLK-0") — look up that shorter prefix, not the full
-    # BRD_CODE, or every row will (wrongly) come back unmatched.
+    # BRD_CODE, or every row will (wrongly) come back unmatched. More than
+    # one masterlist row can share that prefix (see select_best_match's
+    # docstring), so pick the one whose full BRD_CODE actually matches this
+    # page's rather than just whichever loaded first.
     lookup_code = _leading_segments(page.full_line, masterlist.brand_code_segment_count, masterlist.separator)
     matches = masterlist.find_brand_code(lookup_code) if lookup_code else []
     found = bool(matches)
-    match = matches[0] if matches else None
+    match = select_best_match(matches, page.brd_code)
 
     if not page.brd_code:
         issues.append("Could not determine BRD_CODE from the barcode line.")
@@ -135,7 +143,9 @@ def validate_page_row(
         if not color_match:
             issues.append(f"COLOR '{page.color}' does not match masterlist COLOR '{ml_color}' for BRD_CODE '{page.brd_code}'.")
 
-        dep_desc_match = bool(ml_dep) and _norm(page.dep_desc) == _norm(ml_dep)
+        # Whole-word-prefix match, same as ITEM NAME below — see module
+        # docstring (tag "Men's" vs. masterlist "Men's Apparel", etc.).
+        dep_desc_match = _word_prefix_match(_norm(page.dep_desc), _norm(ml_dep))
         if not dep_desc_match:
             issues.append(f"DEP_DESC '{page.dep_desc}' does not match masterlist DEP_DESC '{ml_dep}' for BRD_CODE '{page.brd_code}'.")
 

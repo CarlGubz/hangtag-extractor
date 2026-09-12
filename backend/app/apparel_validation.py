@@ -3,7 +3,10 @@
 
 Same checks as the bag flow (:mod:`page_validation`) — BRD_CODE locates the
 masterlist row, then COLOR / DEP_DESC / UPRICE / ITEM NAME / SUP_CODE are
-compared — plus one more: **SIZE**.
+compared — plus one more: **SIZE**. DEP_DESC, like ITEM NAME, is a
+case-insensitive whole-word-prefix match either way (not full equality): tag
+"Men's" and masterlist "Men's Apparel" (or the reverse) are the same
+department, just spelled to different lengths.
 
 The masterlist's own SIZE column holds the SIZE-SKU *code* (e.g. "1"), not
 the label printed on the tag ("XS") — see
@@ -21,16 +24,19 @@ import re
 import unicodedata
 from typing import Optional
 
-from .barcode_validation import MasterlistStore
+from .barcode_validation import MasterlistStore, select_best_match
 from .config import settings
 from .schemas import ApparelPageRow, ApparelPageValidationResult
 from .size_code import SizeCodeStore
+from .tag_parsing import normalize_quotes
 
 
 def _norm(value: Optional[str]) -> str:
     """Case-insensitive, whitespace-trimmed, and Unicode-normalized (so a
-    ligature glyph like "ﬀ" compares equal to plain "ff")."""
-    return unicodedata.normalize("NFKC", (value or "")).strip().casefold()
+    ligature glyph like "ﬀ" compares equal to plain "ff", and a "smart"
+    apostrophe like tag PDF text's "Men's" compares equal to a POS
+    masterlist CSV's plain-ASCII "Men's")."""
+    return normalize_quotes(unicodedata.normalize("NFKC", (value or "")).strip().casefold())
 
 
 def _norm_amount(value: Optional[str]) -> Optional[float]:
@@ -87,11 +93,16 @@ def validate_apparel_page_row(
     # find_brand_code() indexes the masterlist by its own brand_code_segment_count
     # prefix, which is shorter than the full BRD_CODE — look up that shorter
     # prefix, not the full BRD_CODE, or every row will (wrongly) come back
-    # unmatched.
+    # unmatched. That prefix can still match more than one masterlist row —
+    # apparel lists one row per SIZE, with the SIZE-SKU digit as BRD_CODE's
+    # own trailing segment (e.g. "M-1303-CLT-1".."M-1303-CLT-6"), all of
+    # which share the "M-1303-CLT" prefix — so select_best_match() picks the
+    # one whose full BRD_CODE actually matches this page's, not just
+    # whichever loaded first (see its docstring).
     lookup_code = _leading_segments(page.full_line, masterlist.brand_code_segment_count, masterlist.separator)
     matches = masterlist.find_brand_code(lookup_code) if lookup_code else []
     found = bool(matches)
-    match = matches[0] if matches else None
+    match = select_best_match(matches, page.brd_code)
 
     if not page.brd_code:
         issues.append("Could not determine BRD_CODE from the barcode line.")
@@ -114,7 +125,11 @@ def validate_apparel_page_row(
         if not color_match:
             issues.append(f"COLOR '{page.color}' does not match masterlist COLOR '{ml_color}' for BRD_CODE '{page.brd_code}'.")
 
-        dep_desc_match = bool(ml_dep) and _norm(page.dep_desc) == _norm(ml_dep)
+        # Whole-word-prefix match, same as ITEM NAME below — a tag can print
+        # a shorter department label than the masterlist's (e.g. tag "Men's"
+        # vs. masterlist "Men's Apparel", or the reverse) and still mean the
+        # same department.
+        dep_desc_match = _word_prefix_match(_norm(page.dep_desc), _norm(ml_dep))
         if not dep_desc_match:
             issues.append(f"DEP_DESC '{page.dep_desc}' does not match masterlist DEP_DESC '{ml_dep}' for BRD_CODE '{page.brd_code}'.")
 
@@ -134,13 +149,22 @@ def validate_apparel_page_row(
 
         # SIZE: the masterlist stores the SIZE-SKU code, not the label — convert
         # the tag's label to its code first; also accept a masterlist row that
-        # was entered with the label itself, as a fallback.
+        # was entered with the label itself, as a fallback. A masterlist SIZE
+        # of "0" (or blank) is this POS's way of marking "not applicable" —
+        # e.g. a bag-shaped item run through the apparel flow because it
+        # otherwise fits the same DEP_DESC/SRP/ITEM/COLOR/BRD_CODE shape, but
+        # genuinely has no SIZE variant printed on its own tag. A tag with no
+        # SIZE line at all matches that, rather than being flagged for a size
+        # it was never going to have.
         tag_sku = size_codes.to_sku(page.size)
         ml_size_norm = (ml_size or "").strip().upper()
-        size_match = bool(ml_size_norm) and (
-            (bool(tag_sku) and ml_size_norm == tag_sku.strip().upper())
-            or (bool(page.size) and ml_size_norm == page.size.strip().upper())
-        )
+        if not page.size and ml_size_norm in ("", "0"):
+            size_match = True
+        else:
+            size_match = bool(ml_size_norm) and (
+                (bool(tag_sku) and ml_size_norm == tag_sku.strip().upper())
+                or (bool(page.size) and ml_size_norm == page.size.strip().upper())
+            )
         if not size_match:
             issues.append(f"SIZE '{page.size}' does not match masterlist SIZE '{ml_size}' for BRD_CODE '{page.brd_code}'.")
 
