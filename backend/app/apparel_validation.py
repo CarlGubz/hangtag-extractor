@@ -15,6 +15,18 @@ SIZE label is converted to its SKU first and compared against that column;
 as a fallback (in case a particular masterlist row was entered with the
 label itself rather than the code), the raw label is also compared directly.
 
+**Flexible about bag vs. apparel, per row:** both tag families share one
+masterlist, and BRD_CODE already located the single correct row for this
+exact tag — so whether SIZE even applies is read straight off that row's
+own SIZE column rather than assumed from which upload panel or scan flow
+was used. A real SIZE-SKU code (e.g. "1".."6") means this BRD_CODE is an
+apparel item and SIZE is checked for real; "0" (or blank) is this POS's way
+of marking "not applicable" — this BRD_CODE is actually a *bag*, which
+never carries a SIZE column at all, and SIZE is treated as automatically
+satisfied rather than flagged missing. That's what lets a bag-shaped
+barcode (scanned live, or a bag tag mistakenly run through the apparel PDF
+upload) check out cleanly through this same apparel-shaped path.
+
 Like COLOR / DEP_DESC / SRP / SUP_CODE, a SIZE mismatch is blamed only on
 its own cell (``size_match``) — it doesn't affect ``brand_code_matched``.
 """
@@ -149,21 +161,29 @@ def validate_apparel_page_row(
         if not sup_code_match:
             issues.append(f"SUP_CODE '{page.sup_code}' does not match masterlist SUP_CODE '{ml_sup}' for BRD_CODE '{page.brd_code}'.")
 
-        # SIZE: the masterlist stores the SIZE-SKU code, not the label — convert
-        # the tag's label to its code first; also accept a masterlist row that
-        # was entered with the label itself, as a fallback. A masterlist SIZE
-        # of "0" (or blank) is this POS's way of marking "not applicable" —
-        # e.g. a bag-shaped item run through the apparel flow because it
-        # otherwise fits the same DEP_DESC/SRP/ITEM/COLOR/BRD_CODE shape, but
-        # genuinely has no SIZE variant printed on its own tag. A tag with no
-        # SIZE line at all matches that, rather than being flagged for a size
-        # it was never going to have.
-        tag_sku = size_codes.to_sku(page.size)
+        # SIZE: this is where "bag" vs "apparel" actually gets decided, per
+        # *row*, not per upload panel — the two tag families share this one
+        # masterlist, and BRD_CODE already located the one correct row for
+        # this exact tag, so what that row's own SIZE column holds is the
+        # ground truth for whether SIZE even applies here:
+        #   - A real SIZE-SKU code (e.g. "1".."6") -> an apparel item. Check
+        #     it for real: convert the tag's printed label to its SKU first
+        #     (masterlist stores the code, not the label "XS"); also accept
+        #     a masterlist row entered with the label itself, as a fallback.
+        #   - "0" (or blank) -> this POS's way of marking "not applicable",
+        #     i.e. this BRD_CODE is actually a *bag* — bags don't carry a
+        #     SIZE column at all. SIZE simply isn't a real field to check
+        #     for this row, regardless of whether the tag happens to have
+        #     scanned a SIZE line or not (bag-shaped tags never print one).
+        # This makes the live-scan / apparel-upload flows flexible about
+        # which family a given BRD_CODE actually belongs to — no need to
+        # know ahead of time; the masterlist row itself says so.
         ml_size_norm = (ml_size or "").strip().upper()
-        if not page.size and ml_size_norm in ("", "0"):
+        if ml_size_norm in ("", "0"):
             size_match = True
         else:
-            size_match = bool(ml_size_norm) and (
+            tag_sku = size_codes.to_sku(page.size)
+            size_match = (
                 (bool(tag_sku) and ml_size_norm == tag_sku.strip().upper())
                 or (bool(page.size) and ml_size_norm == page.size.strip().upper())
             )

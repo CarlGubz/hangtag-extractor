@@ -315,6 +315,21 @@ the code), the raw label is also compared directly. Like `COLOR` / `DEP_DESC`
 / `SRP` / `SUP_CODE`, a `SIZE` mismatch is blamed only on its own cell
 (`size_match`) — it doesn't affect `brand_code_matched`.
 
+**Flexible about bag vs. apparel, per matched row — not per upload panel or
+scan flow:** bags and apparel share this one masterlist, and BRD_CODE
+already located the single correct row for this exact tag, so whether SIZE
+even applies is read straight off *that row's own* `SIZE` column. A real
+SIZE-SKU code (`1`..`6`) means this BRD_CODE is an apparel item and SIZE is
+checked for real — a wrong size still fails. `"0"` (or blank) is this POS's
+way of marking "not applicable": this BRD_CODE is actually a **bag**, which
+never carries a SIZE at all, so `size_match` is satisfied automatically
+rather than flagging a size the tag was never going to print — regardless
+of whether anything happened to be typed into the SIZE line or not. That's
+what lets a bag barcode scanned live (or a bag tag run through the apparel
+PDF upload by mistake — same masterlist, same BRD_CODE lookup either way)
+check out cleanly through this same apparel-shaped validation path, with no
+need to know ahead of time which family a given code belongs to.
+
 This is also exactly the field that makes apparel's BRD_CODE lookup pick a
 specific row rather than just the first match under the shared prefix — see
 **POS masterlist validation** above (`select_best_match()`): without it,
