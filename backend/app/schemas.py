@@ -134,3 +134,18 @@ class LiveApparelScanResponse(BaseModel):
     row: ApparelPageRow
     validation: ApparelPageValidationResult
     warnings: List[str] = Field(default_factory=list)
+
+
+class ApparelMasterlistLookupResponse(BaseModel):
+    """What the POS masterlist has on file for a scanned barcode alone —
+    used to pre-fill the live-scan text box (see
+    ``live_apparel_scan.lookup_apparel_masterlist`` /
+    ``suggested_text_from_match``)."""
+    found: bool
+    dep_desc: Optional[str] = None
+    srp: Optional[str] = None
+    item_name: Optional[str] = None
+    size: Optional[str] = None          # the label (e.g. "XS"), not the SKU code
+    color: Optional[str] = None
+    sup_code: Optional[str] = None
+    suggested_text: Optional[str] = None  # ready to drop straight into the text box

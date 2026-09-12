@@ -72,8 +72,10 @@ def _word_prefix_match(a: str, b: str) -> bool:
     return len(longer) == len(shorter) or longer[len(shorter)] == " "
 
 
-def _row_field(row: dict, *names: str) -> Optional[str]:
-    """Case-insensitive lookup across a masterlist row's columns."""
+def row_field(row: dict, *names: str) -> Optional[str]:
+    """Case-insensitive lookup across a masterlist row's columns. Public —
+    also used by :mod:`live_apparel_scan` to format a masterlist match's
+    fields for the live-scan text box's autofill."""
     lowered = {k.strip().lower(): v for k, v in row.items()}
     for name in names:
         v = lowered.get(name.strip().lower())
@@ -113,13 +115,13 @@ def validate_apparel_page_row(
 
     if match:
         row = match.row
-        ml_color = _row_field(row, *settings.color_columns)
-        ml_dep = _row_field(row, *settings.department_columns)
+        ml_color = row_field(row, *settings.color_columns)
+        ml_dep = row_field(row, *settings.department_columns)
         # Checked against UPRICE, not SRP — see page_validation.py docstring.
-        ml_srp = _row_field(row, *settings.uprice_columns)
-        ml_item = _row_field(row, *settings.item_name_columns)
-        ml_sup = _row_field(row, *settings.sup_code_columns)
-        ml_size = _row_field(row, *settings.size_columns)
+        ml_srp = row_field(row, *settings.uprice_columns)
+        ml_item = row_field(row, *settings.item_name_columns)
+        ml_sup = row_field(row, *settings.sup_code_columns)
+        ml_size = row_field(row, *settings.size_columns)
 
         color_match = bool(ml_color) and _norm(page.color) == _norm(ml_color)
         if not color_match:

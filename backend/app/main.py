@@ -21,6 +21,10 @@ POST /api/scan-apparel-barcode  Live single-tag check, no PDF: a barcode
                         history (kept separate from the apparel PDF scans).
 GET  /api/live-apparel-scans  List everything stored by
                         /api/scan-apparel-barcode.
+GET  /api/apparel-masterlist-lookup  Look up a scanned barcode in the POS
+                        masterlist *alone* (no text needed) -> its known
+                        DEP_DESC/SIZE/SRP/ITEM NAME/COLOR, formatted ready to
+                        drop into the live-scan text box.
 GET  /api/masterlist    POS masterlist status (brand-code prefixes loaded).
 POST /api/masterlist/reload  Re-scan the POS masterlist CSV and the
                         quarter/month/year/size reference CSVs.
@@ -30,21 +34,22 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from .apparel_extraction import extract_apparel_pages
 from .apparel_page_storage import ApparelPageRowRepository
-from .apparel_validation import validate_apparel_page_row
+from .apparel_validation import row_field, validate_apparel_page_row
 from .barcode_validation import MasterlistStore
 from .config import settings
 from .date_code import DateCodeStore
 from .live_apparel_scan import SOURCE_LABEL as LIVE_SCAN_SOURCE_LABEL
-from .live_apparel_scan import parse_live_apparel_scan
+from .live_apparel_scan import lookup_apparel_masterlist, parse_live_apparel_scan, suggested_text_from_match
 from .page_extraction import extract_pages
 from .page_storage import PageRowRepository
 from .page_validation import validate_page_row
 from .schemas import (
+    ApparelMasterlistLookupResponse,
     ApparelPageExtractionRow,
     LiveApparelScanRequest,
     LiveApparelScanResponse,
@@ -199,6 +204,29 @@ def scan_apparel_barcode_endpoint(payload: LiveApparelScanRequest) -> LiveAppare
 def list_live_apparel_scans() -> dict:
     items = list(reversed(live_apparel_scan_repository.list()))  # newest first
     return {"count": len(items), "records": items}
+
+
+@app.get("/api/apparel-masterlist-lookup", response_model=ApparelMasterlistLookupResponse)
+def apparel_masterlist_lookup_endpoint(
+    barcode: str = Query(..., min_length=1),
+) -> ApparelMasterlistLookupResponse:
+    match = lookup_apparel_masterlist(barcode, masterlist, size_codes)
+    if match is None:
+        return ApparelMasterlistLookupResponse(found=False)
+
+    size_sku = (row_field(match.row, *settings.size_columns) or "").strip()
+    size_label = size_codes.to_label(size_sku) if size_sku and size_sku != "0" else None
+
+    return ApparelMasterlistLookupResponse(
+        found=True,
+        dep_desc=row_field(match.row, *settings.department_columns),
+        srp=row_field(match.row, *settings.uprice_columns),
+        item_name=row_field(match.row, *settings.item_name_columns),
+        size=size_label,
+        color=row_field(match.row, *settings.color_columns),
+        sup_code=row_field(match.row, *settings.sup_code_columns),
+        suggested_text=suggested_text_from_match(match, size_codes),
+    )
 
 
 @app.get("/api/masterlist")

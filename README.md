@@ -342,7 +342,33 @@ the "Check one hangtag live" panel (under **Apparel** in the UI) has:
 2. A **text box below it** for the rest of what's printed on the tag —
    DEP_DESC / SRP / ITEM NAME / SIZE / COLOR, one line each, typed or pasted
    in whatever order they're printed (same "line order isn't fixed" tolerance
-   as the PDF flow).
+   as the PDF flow) — **auto-filled** as soon as the barcode resolves to a
+   POS masterlist entry (see below), so checking a tag starts from what the
+   masterlist already has on file rather than an empty box.
+
+### Auto-fill from the POS masterlist
+
+The barcode alone is usually enough to locate the item in the masterlist —
+that's the same BRD_CODE lookup the check itself does. So as soon as a
+barcode is scanned by the camera (or, for one typed by hand, via the "Fill
+in from masterlist" button next to the field), `GET /api/apparel-masterlist-lookup`
+(`live_apparel_scan.lookup_apparel_masterlist`) runs that lookup ahead of
+time and, if it finds a row, fills the text box with its known DEP_DESC /
+SIZE / SRP / ITEM NAME / COLOR (`suggested_text_from_match`) — formatted in
+an order (DEP_DESC, SIZE, SRP, ITEM NAME, COLOR) chosen to reliably parse
+itself back correctly once "Check tag" combines it with the barcode again,
+rather than needing any layout-specific fallback. A masterlist SIZE of
+`"0"`/blank (this POS's "not applicable" convention) omits the SIZE line
+entirely, matching how a genuinely sizeless item's tag prints.
+
+This is a starting point, not the final answer — **the whole point of the
+check is comparing the tag's actual print against the masterlist**, so the
+user reviews the auto-filled text against the physical tag in hand and
+corrects whatever's actually different (a wrong price, a color that doesn't
+match, a typo) before clicking "Check tag". If the barcode doesn't resolve
+to anything in the masterlist yet, the text box is left alone and a note
+says so — the tag's text still needs typing in by hand in that case, same
+as before this existed.
 
 `POST /api/scan-apparel-barcode` (`live_apparel_scan.py`) puts the scanned
 barcode line ahead of the pasted text and parses the combined block with the
@@ -390,6 +416,7 @@ history so they never mix, even though both write the same
 | GET    | `/api/apparel-page-extractions` | List stored apparel scan results (newest first) |
 | POST   | `/api/scan-apparel-barcode`   | Live single-tag check: camera-scanned barcode + pasted tag text → validate, store |
 | GET    | `/api/live-apparel-scans`     | List stored live-scan results (newest first)     |
+| GET    | `/api/apparel-masterlist-lookup` | Look up a scanned barcode alone in the POS masterlist → suggested tag text |
 | GET    | `/api/masterlist`             | POS masterlist status (brand codes loaded)       |
 | POST   | `/api/masterlist/reload`      | Re-scan the POS masterlist CSV and the quarter/month/year/SIZE reference CSVs |
 | GET    | `/api/health`                 | Liveness probe                                   |

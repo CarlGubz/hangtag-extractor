@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { BrowserMultiFormatReader, IScannerControls } from "@zxing/browser";
-import { scanApparelBarcode } from "../api";
+import { lookupApparelMasterlist, scanApparelBarcode } from "../api";
 import type { LiveApparelScanResponse } from "../types";
 
 interface Props {
@@ -13,6 +13,13 @@ interface Props {
 // or pasted into the text box below it. Both go to POST /api/scan-apparel-barcode,
 // which parses them the same way a page of an apparel PDF is parsed and
 // checks the result against the POS masterlist — see apparel_validation.py.
+//
+// The barcode alone is usually enough to locate the item in the POS
+// masterlist (same BRD_CODE lookup the check itself does), so as soon as
+// one is scanned/entered, GET /api/apparel-masterlist-lookup fetches what
+// the masterlist already knows and fills the text box with it — the user
+// then only has to fix whatever's actually different on the physical tag,
+// not retype everything from scratch.
 export default function LiveApparelScanPanel({ onScanned }: Props) {
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -21,10 +28,32 @@ export default function LiveApparelScanPanel({ onScanned }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<LiveApparelScanResponse | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupNote, setLookupNote] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const readerRef = useRef<BrowserMultiFormatReader | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
+
+  async function autofillFromMasterlist(code: string) {
+    const trimmed = code.trim();
+    if (!trimmed) return;
+    setLookupBusy(true);
+    setLookupNote(null);
+    try {
+      const res = await lookupApparelMasterlist(trimmed);
+      if (res.found && res.suggested_text) {
+        setText(res.suggested_text);
+        setLookupNote("Filled in from the POS masterlist — check it against the physical tag and correct anything that's actually different before checking.");
+      } else {
+        setLookupNote("No masterlist match for this barcode yet — type the tag's text below manually.");
+      }
+    } catch {
+      setLookupNote("Couldn't look up the POS masterlist — type the tag's text below manually.");
+    } finally {
+      setLookupBusy(false);
+    }
+  }
 
   useEffect(() => {
     // Release the camera if the panel unmounts mid-scan.
@@ -50,10 +79,12 @@ export default function LiveApparelScanPanel({ onScanned }: Props) {
         videoRef.current ?? undefined,
         (found) => {
           if (found) {
-            setBarcode(found.getText());
+            const code = found.getText();
+            setBarcode(code);
             controlsRef.current?.stop();
             controlsRef.current = null;
             setCameraOn(false);
+            void autofillFromMasterlist(code);
           }
           // A steady stream of "not found" callbacks fires while no barcode
           // is in frame — that's normal, not an error to surface.
@@ -121,17 +152,29 @@ export default function LiveApparelScanPanel({ onScanned }: Props) {
       <label className="field-label" htmlFor="live-barcode">
         Barcode line (scanned automatically above, or type it here)
       </label>
-      <input
-        id="live-barcode"
-        className="text-input mono"
-        placeholder="e.g. M-1304-KHA-1-040J2600-SWD122-0001398"
-        value={barcode}
-        onChange={(e) => setBarcode(e.target.value)}
-      />
+      <div className="scan-barcode-row">
+        <input
+          id="live-barcode"
+          className="text-input mono"
+          placeholder="e.g. M-1304-KHA-1-040J2600-SWD122-0001398"
+          value={barcode}
+          onChange={(e) => setBarcode(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn secondary"
+          disabled={!barcode.trim() || lookupBusy}
+          onClick={() => void autofillFromMasterlist(barcode)}
+        >
+          {lookupBusy ? "Looking up…" : "Fill in from masterlist"}
+        </button>
+      </div>
+      {lookupNote && <div className="result-empty scan-lookup-note">{lookupNote}</div>}
 
       <label className="field-label" htmlFor="live-text">
         Rest of the tag's printed text (DEP_DESC / SRP / ITEM NAME / SIZE / COLOR — one per line, in
-        whatever order they're printed)
+        whatever order they're printed; filled in automatically once the barcode resolves to a
+        masterlist entry — edit it to match whatever's actually printed on the tag if it doesn't)
       </label>
       <textarea
         id="live-text"

@@ -1,4 +1,5 @@
 import type {
+  ApparelMasterlistLookupResponse,
   ApparelPageExtractionsResponse,
   LiveApparelScanRequest,
   LiveApparelScanResponse,
@@ -58,4 +59,9 @@ export async function scanApparelBarcode(payload: LiveApparelScanRequest): Promi
 export async function fetchLiveApparelScans(): Promise<LiveApparelScansResponse> {
   const res = await fetch("/api/live-apparel-scans");
   return handle<LiveApparelScansResponse>(res);
+}
+
+export async function lookupApparelMasterlist(barcode: string): Promise<ApparelMasterlistLookupResponse> {
+  const res = await fetch(`/api/apparel-masterlist-lookup?barcode=${encodeURIComponent(barcode)}`);
+  return handle<ApparelMasterlistLookupResponse>(res);
 }

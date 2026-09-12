@@ -172,6 +172,19 @@ export interface LiveApparelScanResponse {
   warnings: string[];
 }
 
+// GET /api/apparel-masterlist-lookup — what the POS masterlist has on file
+// for a scanned barcode alone, used to auto-fill the text box below it.
+export interface ApparelMasterlistLookupResponse {
+  found: boolean;
+  dep_desc: string | null;
+  srp: string | null;
+  item_name: string | null;
+  size: string | null;
+  color: string | null;
+  sup_code: string | null;
+  suggested_text: string | null;
+}
+
 // GET /api/live-apparel-scans — same CSV row shape as the apparel PDF flow
 // (live_apparel_scan_repository is the same ApparelPageRowRepository class,
 // just pointed at its own file), so it reuses ApparelPageExtractionCsvRow.
