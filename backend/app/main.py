@@ -29,6 +29,11 @@ GET  /api/masterlist    POS masterlist status (brand-code prefixes loaded).
 POST /api/masterlist/reload  Re-scan the POS masterlist CSV and the
                         quarter/month/year/size reference CSVs.
 GET  /api/health       Liveness probe.
+
+Every endpoint above that produces a validated row also runs AI review
+(ai_review.py) on whichever rows failed automated validation, filling in
+that row's `reasoning` field with a short AI-written diagnosis (blank for a
+passed row, and whenever AI review isn't configured).
 """
 from __future__ import annotations
 
@@ -37,6 +42,7 @@ import logging
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
+from .ai_review import review_rows
 from .apparel_extraction import extract_apparel_pages
 from .apparel_page_storage import ApparelPageRowRepository
 from .apparel_validation import drop_size_warning_if_not_applicable, row_field, validate_apparel_page_row
@@ -115,9 +121,13 @@ async def extract_pages_endpoint(file: UploadFile = File(...)) -> MultiPageExtra
 
     filename_code = date_codes.code_from_filename(filename)
 
+    validations = [validate_page_row(page_row, masterlist, filename_code) for page_row in page_rows]
+    # AI second opinion (see ai_review.py) on whatever failed above — a
+    # no-op, cheap, for every row that already passed.
+    validations = await review_rows(list(zip(page_rows, validations)), tag_family="bag")
+
     rows: list[PageExtractionRow] = []
-    for page_row in page_rows:
-        validation = validate_page_row(page_row, masterlist, filename_code)
+    for page_row, validation in zip(page_rows, validations):
         page_repository.add(page_row, validation, filename)
         rows.append(PageExtractionRow(row=page_row, validation=validation))
 
@@ -156,14 +166,23 @@ async def extract_apparel_pages_endpoint(file: UploadFile = File(...)) -> MultiP
 
     filename_code = date_codes.code_from_filename(filename)
 
+    validations = [
+        validate_apparel_page_row(page_row, masterlist, size_codes, filename_code) for page_row in page_rows
+    ]
+    # Once the masterlist match shows a BRD_CODE is actually a bag (no SIZE
+    # at all — see apparel_validation.py), the extraction-time "no SIZE line
+    # found" warning is no longer a real problem; drop it before AI review
+    # sees it too, so the diagnosis below isn't distracted by a non-issue.
+    page_rows = [
+        drop_size_warning_if_not_applicable(page_row, validation.masterlist_match)
+        for page_row, validation in zip(page_rows, validations)
+    ]
+    # AI second opinion (see ai_review.py) on whatever failed above — a
+    # no-op, cheap, for every row that already passed.
+    validations = await review_rows(list(zip(page_rows, validations)), tag_family="apparel")
+
     rows: list[ApparelPageExtractionRow] = []
-    for page_row in page_rows:
-        validation = validate_apparel_page_row(page_row, masterlist, size_codes, filename_code)
-        # Once the masterlist match shows this BRD_CODE is actually a bag
-        # (no SIZE at all — see apparel_validation.py), the extraction-time
-        # "no SIZE line found" warning is no longer a real problem; drop it
-        # rather than have it read like one.
-        page_row = drop_size_warning_if_not_applicable(page_row, validation.masterlist_match)
+    for page_row, validation in zip(page_rows, validations):
         apparel_page_repository.add(page_row, validation, filename)
         rows.append(ApparelPageExtractionRow(row=page_row, validation=validation))
 
@@ -185,7 +204,7 @@ def list_apparel_page_extractions() -> dict:
 
 
 @app.post("/api/scan-apparel-barcode", response_model=LiveApparelScanResponse)
-def scan_apparel_barcode_endpoint(payload: LiveApparelScanRequest) -> LiveApparelScanResponse:
+async def scan_apparel_barcode_endpoint(payload: LiveApparelScanRequest) -> LiveApparelScanResponse:
     if not (payload.barcode or "").strip() and not (payload.text or "").strip():
         raise HTTPException(status_code=400, detail="Scan a barcode or enter the tag's text first.")
 
@@ -210,6 +229,9 @@ def scan_apparel_barcode_endpoint(payload: LiveApparelScanRequest) -> LiveAppare
     # warning below is no longer a real problem; drop it rather than have
     # it read like one.
     row = drop_size_warning_if_not_applicable(row, validation.masterlist_match)
+    # AI second opinion (see ai_review.py) — only actually calls out if this
+    # one row failed; a no-op otherwise.
+    [validation] = await review_rows([(row, validation)], tag_family="live-scan")
     live_apparel_scan_repository.add(row, validation, LIVE_SCAN_SOURCE_LABEL)
     return LiveApparelScanResponse(row=row, validation=validation, warnings=list(row.warnings))
 

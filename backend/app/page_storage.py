@@ -46,6 +46,7 @@ CSV_FIELDS = [
     "filename_date_code_match",
     "all_checks_passed",
     "issues",
+    "reasoning",
     "extracted_at",
 ]
 
@@ -130,5 +131,6 @@ class PageRowRepository:
             "filename_date_code_match": validation.filename_date_code_match,
             "all_checks_passed": validation.all_checks_passed,
             "issues": "|".join(validation.issues),
+            "reasoning": validation.reasoning or "",
             "extracted_at": datetime.now(timezone.utc).isoformat(),
         }

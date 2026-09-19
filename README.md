@@ -20,6 +20,14 @@ validate against:
   in the rest from the POS masterlist, check it against the physical tag in
   hand (see **Live apparel barcode check** below)
 
+Every row that fails validation, on any of the three pages, also gets a
+**Reasoning** column: a short AI-written diagnosis of *why* it likely
+failed — a genuine data/printing mismatch, a probable OCR-or-camera-scan
+misread of one field, or the wrong tag on the wrong item — on top of, never
+instead of, the deterministic pass/fail check, which stays authoritative
+either way. Blank for a passed row, always. See **AI second-opinion review**
+below.
+
 ```
 hangtag-sku-extractor/
 ├── backend/    FastAPI + PyMuPDF + OpenCV + Tesseract
@@ -34,6 +42,7 @@ hangtag-sku-extractor/
 │   │   ├── apparel_validation.py   check a scanned apparel page against the POS masterlist + SIZE reference
 │   │   ├── apparel_page_storage.py ApparelPageRowRepository + CSV backend (apparel)
 │   │   ├── live_apparel_scan.py    live single-tag check: camera-scanned barcode + pasted tag text, no PDF
+│   │   ├── ai_review.py            AI second opinion (Claude) on why a failed row failed — see below
 │   │   ├── barcode_validation.py   MasterlistStore (POS masterlist lookup)
 │   │   ├── date_code.py            filename quarter/month/year -> SKU date code
 │   │   ├── size_code.py            SIZE label <-> SIZE-SKU code lookup (apparel only)
@@ -68,6 +77,9 @@ hangtag-sku-extractor/
   - Ubuntu/Debian: `sudo apt-get install tesseract-ocr`
   - Windows: install from the UB-Mannheim build, then ensure `tesseract.exe`
     is on `PATH`.
+- **An `ANTHROPIC_API_KEY`** — optional. Powers the AI-written **Reasoning**
+  column (see **AI second-opinion review** below); without one, everything
+  else works exactly the same, that column just stays blank.
 
 ## Run the backend
 
@@ -487,7 +499,79 @@ history so they never mix, even though both write the same
 `ApparelPageRow`/`ApparelPageValidationResult` shape via the same
 `ApparelPageRowRepository` class, just pointed at a different file.
 
+## AI second-opinion review
+
+The deterministic masterlist check above is authoritative for pass/fail —
+this never changes that verdict. It adds one more thing on top: every row
+that fails, on **any** of the three pages, gets a short plain-English
+diagnosis from Claude of *why* it likely failed — shown as that row's
+**Reasoning** column, in every results table (the immediate scan/check
+result and the persistent history, on Bags, Apparel, and Barcode Scanner
+alike) — always **blank for a passed row**.
+
+`ai_review.py`'s `review_rows()` runs after validation, once per batch (all
+the failed pages in one PDF upload, or the single row from a live scan), and
+only for rows where `all_checks_passed` is `False` — a passed row never
+triggers an API call at all. For each one it hands Claude:
+
+- which tag family (bag / apparel / live-scan) and how the row was captured
+  (`text-layer` / `ocr` / `live-scan`)
+- what was scanned off the tag (`DEP_DESC` / `SRP` / `ITEM NAME` / `SIZE` /
+  `COLOR` / `BRD_CODE` / `SUP_CODE`)
+- the matching POS masterlist row's own fields — **only** the ones the
+  checker actually compares against (`barcode_validation.masterlist_public_fields`),
+  never the full masterlist row; `UCOST` and every other internal-only
+  column are deliberately left out of the prompt
+- the specific mismatches the deterministic check already found (`issues`)
+  and any extraction warnings (e.g. "Could not read the item name line")
+
+...and asks for 1-2 plain-English sentences naming the specific field(s)
+responsible — a genuine data/printing mismatch, a likely OCR-or-camera-scan
+misread of one field, or the wrong tag on the wrong item — not just the raw
+values read back. That text becomes `ApparelPageValidationResult.reasoning`
+/ `PageValidationResult.reasoning`, persisted as each CSV's `reasoning`
+column and returned in every API response above. Each repository's own
+header-migration logic (`page_storage.py` / `apparel_page_storage.py`)
+adds that column to an existing CSV automatically the first time the
+backend starts after upgrading — no manual migration step needed.
+
+**Entirely best-effort, never a hard dependency.** With `HT_AI_REVIEW_ENABLED=false`,
+no `ANTHROPIC_API_KEY` configured, the `anthropic` package not installed, or
+the API call itself failing for any reason (rate limit, network, etc.),
+`review_failure()` just returns `None` and logs a one-time warning — the
+Reasoning column stays blank, and nothing else about a scan is affected. A
+batch upload reviews its failed pages concurrently
+(`HT_AI_REVIEW_MAX_CONCURRENCY`, default 4) rather than one at a time.
+
+Configuration — all optional, `backend/.env.example` has the full list:
+
+| Variable | Default | Purpose |
+| -------- | ------- | ------- |
+| `ANTHROPIC_API_KEY` | unset | Standard Anthropic SDK credential (not an `HT_` setting) — unset means the Reasoning column stays blank |
+| `HT_AI_REVIEW_ENABLED` | `true` | Turn AI review off outright without touching the API key |
+| `HT_AI_MODEL` | `claude-opus-5` | Which Claude model reviews failed rows |
+| `HT_AI_REVIEW_MAX_CONCURRENCY` | `4` | Failed rows reviewed concurrently per batch |
+
+Put `ANTHROPIC_API_KEY` in `backend/.env` alongside the `HT_` settings and it
+just works — `config.py` calls `load_dotenv(".env")` on startup, which
+exports *every* variable in the file into the real process environment
+(not just the `HT_`-prefixed ones `Settings` itself reads), so the
+`anthropic` SDK's own environment-based credential lookup finds it. That
+explicit `load_dotenv()` call matters: `pydantic-settings`' own `env_file`
+support (what actually reads `HT_DPI` etc. out of `.env`) only feeds values
+into *that class's own* fields — it never touches `os.environ` as a side
+effect, so a key sitting in `.env` with no other wiring stays invisible to
+anything that isn't a declared `Settings` field. In a container or on a
+host where `ANTHROPIC_API_KEY` is already set directly in the environment
+(Docker `-e`, systemd `Environment=`, a platform's own env var UI), no
+`.env` file is needed at all — `load_dotenv()` never overrides a variable
+that's already set.
+
 ## API
+
+Every `POST` below that produces a validated row runs the AI second-opinion
+review (previous section) on whichever rows failed, before storing or
+returning them — folded into each row's `validation.reasoning`.
 
 | Method | Path                          | Purpose                                          |
 | ------ | ----------------------------- | ------------------------------------------------- |
@@ -526,6 +610,8 @@ Everything is configurable via env vars (prefix `HT_`) — see
 - `HT_PAGE_OCR_PSM` — Tesseract page-segmentation mode for the OCR fallback
   (pages with no PDF text layer at all; default 6, "a single uniform block
   of text").
+- `HT_AI_REVIEW_ENABLED` / `HT_AI_MODEL` / `HT_AI_REVIEW_MAX_CONCURRENCY` —
+  the AI-written Reasoning column; see **AI second-opinion review** above.
 
 ## Docker (backend)
 
@@ -564,7 +650,9 @@ at minimum double-check `HT_POS_MASTERLIST_CSV` points at your real
 masterlist file. `HT_CORS_ORIGINS` (frontend/backend origin allow-list) can
 be left at its default: once nginx serves both the frontend and `/api` from
 the same domain, the browser never makes a cross-origin request in the
-first place.
+first place. Add `ANTHROPIC_API_KEY` here too if you want the AI-written
+Reasoning column (see **AI second-opinion review**) — it's optional, and
+everything else works the same without it.
 
 ### 2. Run the backend as a systemd service
 

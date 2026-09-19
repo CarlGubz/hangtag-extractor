@@ -3,8 +3,10 @@ uvicorn[standard]
 python-multipart
 pydantic
 pydantic-settings
+python-dotenv
 PyMuPDF
 opencv-python-headless
 numpy
 pytesseract
 Pillow
+anthropic

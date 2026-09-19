@@ -30,6 +30,9 @@ export interface PageValidationResult {
   filename_date_code_match: boolean;
   all_checks_passed: boolean;
   issues: string[];
+  // AI second-opinion diagnosis of why this row failed — null for a passed
+  // row, or whenever AI review isn't configured. See ai_review.py.
+  reasoning: string | null;
 }
 
 // Raw rows as returned by GET /api/page-extractions (read straight from the
@@ -56,6 +59,7 @@ export interface PageExtractionCsvRow {
   filename_date_code_match: string;
   all_checks_passed: string;
   issues: string;
+  reasoning: string;
   extracted_at: string;
 }
 
@@ -109,6 +113,9 @@ export interface ApparelPageValidationResult {
   filename_date_code_match: boolean;
   all_checks_passed: boolean;
   issues: string[];
+  // AI second-opinion diagnosis of why this row failed — null for a passed
+  // row, or whenever AI review isn't configured. See ai_review.py.
+  reasoning: string | null;
 }
 
 // Raw rows as returned by GET /api/apparel-page-extractions.
@@ -136,6 +143,7 @@ export interface ApparelPageExtractionCsvRow {
   filename_date_code_match: string;
   all_checks_passed: string;
   issues: string;
+  reasoning: string;
   extracted_at: string;
 }
 

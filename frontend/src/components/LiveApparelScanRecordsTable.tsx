@@ -42,12 +42,13 @@ export default function LiveApparelScanRecordsTable({ records, onRefresh }: Prop
               <th>Status</th>
               <th className="hide-sm">Barcode</th>
               <th>When</th>
+              <th>Reasoning</th>
             </tr>
           </thead>
           <tbody>
             {records.length === 0 ? (
               <tr>
-                <td className="empty-row" colSpan={10}>
+                <td className="empty-row" colSpan={11}>
                   Nothing checked yet. Use "Check tag" above to get started.
                 </td>
               </tr>
@@ -72,6 +73,9 @@ export default function LiveApparelScanRecordsTable({ records, onRefresh }: Prop
                   </td>
                   <td className="mono hide-sm">{r.full_line || "—"}</td>
                   <td>{when(r.extracted_at)}</td>
+                  {/* AI second opinion on *why* a failed row failed (see
+                      ai_review.py) — blank for a passed row, always. */}
+                  <td className="reasoning-cell">{r.reasoning || ""}</td>
                 </tr>
               ))
             )}

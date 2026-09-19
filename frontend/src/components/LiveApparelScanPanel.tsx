@@ -221,6 +221,7 @@ export default function LiveApparelScanPanel({ onScanned }: Props) {
                   <th>BRD_CODE</th>
                   <th className="hide-sm">SUP_CODE</th>
                   <th>Status</th>
+                  <th>Reasoning</th>
                 </tr>
               </thead>
               <tbody>
@@ -246,6 +247,9 @@ export default function LiveApparelScanPanel({ onScanned }: Props) {
                       {result.validation.all_checks_passed ? "passed" : "failed"}
                     </span>
                   </td>
+                  {/* AI second opinion on *why* a failed row failed (see
+                      ai_review.py) — blank for a passed row, always. */}
+                  <td className="reasoning-cell">{result.validation.reasoning}</td>
                 </tr>
               </tbody>
             </table>

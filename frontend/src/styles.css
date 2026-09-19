@@ -481,6 +481,26 @@ tbody td.mono { font-family: var(--mono); }
 tbody tr:hover { background: #fbfcfa; }
 .empty-row { color: var(--ink-soft); text-align: center; padding: 28px; font-size: 13px; }
 
+/* AI second-opinion "Reasoning" column (see ai_review.py) — every results
+   table gets one, always blank for a passed row. Given its own width band
+   and explicit wrapping (rather than the table's usual "shrink to content"
+   columns) so a sentence of prose doesn't either get crushed into a sliver
+   or blow the whole table out sideways — it reads as a note, not another
+   packed data cell. */
+.reasoning-cell {
+  min-width: 220px;
+  max-width: 320px;
+  white-space: normal;
+  line-height: 1.5;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  vertical-align: top;
+}
+
+@media (max-width: 760px) {
+  .reasoning-cell { min-width: 160px; max-width: 220px; }
+}
+
 @media (max-width: 760px) {
   .hide-sm { display: none; }
 }

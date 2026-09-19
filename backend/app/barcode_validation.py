@@ -13,6 +13,7 @@ import logging
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from .config import settings
 from .schemas import MasterlistMatch
 
 logger = logging.getLogger(__name__)
@@ -125,3 +126,30 @@ def select_best_match(
             if (m.brd_code or "").strip().upper() == target:
                 return m
     return matches[0]
+
+
+def masterlist_public_fields(row: Dict[str, str]) -> Dict[str, str]:
+    """The subset of a masterlist row worth handing to an external AI
+    reviewer (see ``ai_review.py``) — just the fields the checker itself
+    actually compares against (COLOR / DEP_DESC / UPRICE / ITEM NAME /
+    SUP_CODE / SIZE). Deliberately excludes every other column the sheet
+    carries — UCOST (internal cost data) included — the AI review only
+    needs what's being compared, never the full masterlist row."""
+    lowered = {(k or "").strip().lower(): v for k, v in row.items()}
+
+    def pick(*names: str) -> Optional[str]:
+        for name in names:
+            v = lowered.get(name.strip().lower())
+            if v:
+                return v.strip()
+        return None
+
+    fields = {
+        "COLOR": pick(*settings.color_columns),
+        "DEP_DESC": pick(*settings.department_columns),
+        "SRP": pick(*settings.uprice_columns),
+        "ITEM NAME": pick(*settings.item_name_columns),
+        "SUP_CODE": pick(*settings.sup_code_columns),
+        "SIZE": pick(*settings.size_columns),
+    }
+    return {k: v for k, v in fields.items() if v}

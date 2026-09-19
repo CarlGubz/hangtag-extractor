@@ -47,6 +47,10 @@ class PageValidationResult(BaseModel):
 
     all_checks_passed: bool = False
     issues: List[str] = Field(default_factory=list)
+    # AI second-opinion diagnosis of *why* this row failed (see ai_review.py)
+    # — populated only when all_checks_passed is False and AI review is
+    # configured; left None otherwise, including for every passed row.
+    reasoning: Optional[str] = None
 
 
 class PageExtractionRow(BaseModel):
@@ -103,6 +107,10 @@ class ApparelPageValidationResult(BaseModel):
 
     all_checks_passed: bool = False
     issues: List[str] = Field(default_factory=list)
+    # AI second-opinion diagnosis of *why* this row failed (see ai_review.py)
+    # — populated only when all_checks_passed is False and AI review is
+    # configured; left None otherwise, including for every passed row.
+    reasoning: Optional[str] = None
 
 
 class ApparelPageExtractionRow(BaseModel):

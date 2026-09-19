@@ -8,9 +8,23 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List
 
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent  # .../backend
+
+# `Settings.model_config`'s own `env_file` support (below) only feeds values
+# from .env into *this class's* HT_-prefixed fields — it never touches the
+# real process environment. That's exactly why ANTHROPIC_API_KEY (read
+# directly by the `anthropic` SDK via `os.environ`, not an HT_ setting —
+# see ai_review.py) sitting in backend/.env was invisible to it: nothing
+# ever exported it there. `load_dotenv()` does that export, for
+# ANTHROPIC_API_KEY and anything else non-HT_-prefixed a .env file might
+# carry, without changing how the HT_ settings below are read (pydantic-
+# settings still reads those the same way either way — this just also
+# populates os.environ as a side effect). `override=False` leaves a
+# variable the shell/host already set alone, matching normal .env semantics.
+load_dotenv(BASE_DIR / ".env", override=False)
 
 
 class Settings(BaseSettings):
@@ -84,6 +98,20 @@ class Settings(BaseSettings):
 
     # --- Web ---------------------------------------------------------------
     cors_origins: List[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    # --- AI second-opinion review (ai_review.py) ------------------------------
+    # Every row that fails automated masterlist validation (any tag family,
+    # any capture method) gets a short plain-English diagnosis from Claude —
+    # shown as that row's "Reasoning" column — on top of the deterministic
+    # pass/fail check, which stays authoritative either way. Off entirely, or
+    # with no Anthropic credentials configured (ANTHROPIC_API_KEY — read
+    # directly by the `anthropic` SDK, not an HT_ setting), the Reasoning
+    # column just stays blank; nothing else about the app depends on it.
+    ai_review_enabled: bool = True
+    ai_model: str = "claude-opus-5"
+    # How many failed rows in one batch (one PDF upload) get reviewed
+    # concurrently — caps how hard one upload can hit the Anthropic API.
+    ai_review_max_concurrency: int = 4
 
 
 settings = Settings()

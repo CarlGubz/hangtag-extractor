@@ -39,12 +39,13 @@ export default function ApparelRecordsTable({ records, onRefresh }: Props) {
               <th>Status</th>
               <th className="hide-sm">Source file</th>
               <th>When</th>
+              <th>Reasoning</th>
             </tr>
           </thead>
           <tbody>
             {records.length === 0 ? (
               <tr>
-                <td className="empty-row" colSpan={10}>
+                <td className="empty-row" colSpan={11}>
                   Nothing scanned yet. Use "Scan All Pages" above to get started.
                 </td>
               </tr>
@@ -69,6 +70,9 @@ export default function ApparelRecordsTable({ records, onRefresh }: Props) {
                   </td>
                   <td className="hide-sm">{r.source_filename || "—"}</td>
                   <td>{when(r.extracted_at)}</td>
+                  {/* AI second opinion on *why* a failed row failed (see
+                      ai_review.py) — blank for a passed row, always. */}
+                  <td className="reasoning-cell">{r.reasoning || ""}</td>
                 </tr>
               ))
             )}

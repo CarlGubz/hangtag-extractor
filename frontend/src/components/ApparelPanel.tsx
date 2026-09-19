@@ -114,6 +114,7 @@ export default function ApparelPanel({ onScanned }: Props) {
                   <th className="hide-sm">SUP_CODE</th>
                   <th className="hide-sm">Filename date code</th>
                   <th>Status</th>
+                  <th>Reasoning</th>
                 </tr>
               </thead>
               <tbody>
@@ -146,6 +147,9 @@ export default function ApparelPanel({ onScanned }: Props) {
                         {validation.all_checks_passed ? "passed" : "failed"}
                       </span>
                     </td>
+                    {/* AI second opinion on *why* a failed row failed (see
+                        ai_review.py) — blank for a passed row, always. */}
+                    <td className="reasoning-cell">{validation.reasoning}</td>
                   </tr>
                 ))}
               </tbody>
