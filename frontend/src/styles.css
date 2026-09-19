@@ -5,13 +5,35 @@
   --ink-soft: #5b6467;
   --line: #e3e6e1;
   --line-strong: #cfd4cd;
-  --accent: #1f9d55;         /* functional green for text/badges */
-  --highlight: #8ef0a3;      /* the literal hangtag highlight colour */
+
+  /* Fixed semantic colours — never repainted by a section's accent, so
+     "passed"/"failed" always reads the same regardless of which feature
+     page you're on. */
+  --success: #1f9d55;
   --danger: #c4432b;
   --amber: #b9821f;
+  --highlight: #8ef0a3;      /* the literal hangtag highlight colour */
+
+  /* Per-feature identity. [data-accent] below swaps --accent/--accent-tint
+     for everything nested inside it — buttons, focus rings, links, badges
+     already read these two variables off the cascade, so a whole page
+     re-themes from one attribute with no component changes needed. */
+  --bags-accent: #b5622a;
+  --bags-tint: #f7ead9;
+  --apparel-accent: #5b4fd6;
+  --apparel-tint: #ebe9fb;
+  --scanner-accent: #1f9d55;
+  --scanner-tint: #e3f5e9;
+  --accent: var(--ink);
+  --accent-tint: var(--line);
+
   --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --sans: "Inter", system-ui, -apple-system, sans-serif;
 }
+
+[data-accent="bags"] { --accent: var(--bags-accent); --accent-tint: var(--bags-tint); }
+[data-accent="apparel"] { --accent: var(--apparel-accent); --accent-tint: var(--apparel-tint); }
+[data-accent="scanner"] { --accent: var(--scanner-accent); --accent-tint: var(--scanner-tint); }
 
 * { box-sizing: border-box; }
 
@@ -23,29 +45,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.app {
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: 40px 24px 80px;
-}
+a { color: inherit; }
 
-/* ---- Header --------------------------------------------------------- */
-.masthead {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  border-bottom: 2px solid var(--ink);
-  padding-bottom: 18px;
-  margin-bottom: 32px;
-}
-.masthead h1 {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  margin: 0;
-}
-.masthead .eyebrow {
+.eyebrow {
   font-family: var(--mono);
   font-size: 11px;
   letter-spacing: 0.14em;
@@ -53,11 +55,215 @@ body {
   color: var(--ink-soft);
   margin-bottom: 4px;
 }
+
+/* ---- Home ------------------------------------------------------------ */
+.home {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 64px 24px 96px;
+  /* A faint dot grid nods to a barcode/scan surface without competing with
+     the content — visible only on the home page, kept off the data-dense
+     feature pages below. */
+  background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: -12px -12px;
+}
+.home-hero { max-width: 620px; }
+.home-hero h1 {
+  font-size: clamp(34px, 5vw, 46px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  margin: 10px 0 16px;
+}
+.home-lede {
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+  max-width: 480px;
+  margin: 0;
+}
+
+.tag-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  margin-top: 48px;
+  list-style: none;
+  padding: 0;
+}
+
+.tag-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1.5px solid var(--line-strong);
+  border-radius: 18px;
+  padding: 44px 26px 22px;
+  min-height: 250px;
+  text-decoration: none;
+  color: var(--ink);
+  transform: rotate(var(--tilt, 0deg));
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+  box-shadow: 0 1px 0 var(--line);
+}
+.tag-card:hover,
+.tag-card:focus-visible {
+  transform: rotate(0deg) translateY(-6px);
+  border-color: var(--accent);
+  box-shadow: 0 20px 36px -16px rgba(20, 24, 26, 0.22);
+  outline: none;
+}
+
+/* The punched hole + loop that reads as an actual hangtag. */
+.tag-card-hole {
+  position: absolute;
+  top: 20px;
+  left: 26px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 0 0 2px var(--line-strong);
+}
+.tag-card-hole::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: -15px;
+  width: 27px;
+  height: 18px;
+  border: 2px solid var(--line-strong);
+  border-bottom: none;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+}
+
+.tag-card-icon {
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  margin: 0 0 20px auto;
+}
+.tag-card-icon svg { width: 25px; height: 25px; }
+
+.tag-card-label {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-bottom: 8px;
+}
+.tag-card-desc {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  flex: 1;
+  margin: 0;
+}
+.tag-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line-strong);
+}
+.tag-card-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.tag-card-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--accent);
+}
+.tag-card-cta-arrow { width: 14px; height: 14px; transition: transform 0.18s ease; }
+.tag-card:hover .tag-card-cta-arrow,
+.tag-card:focus-visible .tag-card-cta-arrow { transform: translateX(4px); }
+
+@media (max-width: 860px) {
+  .tag-grid { grid-template-columns: 1fr; }
+  .tag-card { transform: none; }
+}
+
+/* ---- Feature-page shell ------------------------------------------------ */
+.section {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 24px 96px;
+}
+.section-topbar { margin-bottom: 26px; }
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  text-decoration: none;
+  padding: 6px 2px;
+  transition: color 0.15s ease;
+}
+.back-link:hover { color: var(--accent); }
+.back-link-arrow { width: 14px; height: 14px; transform: rotate(180deg); flex: 0 0 auto; }
+
+.section-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  padding-bottom: 22px;
+  margin-bottom: 32px;
+  border-bottom: 2px solid var(--accent);
+}
+.section-header-icon {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.section-header-icon svg { width: 28px; height: 28px; }
+.section-header h1 {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 3px 0 8px;
+}
+.section-lede {
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.55;
+  max-width: 620px;
+  margin: 0;
+}
+
+@media (max-width: 560px) {
+  .section-header { flex-direction: column; gap: 12px; }
+}
+
 /* ---- Cards ---------------------------------------------------------- */
 .card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 22px;
 }
 .card > h2 {
@@ -79,7 +285,7 @@ body {
   transition: border-color 0.15s, background 0.15s;
 }
 .dropzone:hover { border-color: var(--accent); }
-.dropzone.drag { border-color: var(--accent); background: #f0faf3; }
+.dropzone.drag { border-color: var(--accent); background: var(--accent-tint); }
 .dropzone .dz-title { font-weight: 600; margin-bottom: 6px; }
 .dropzone .dz-sub { color: var(--ink-soft); font-size: 13px; }
 .dropzone .dz-file {
@@ -135,7 +341,7 @@ body {
   padding: 4px 10px;
   border-radius: 999px;
 }
-.badge.matched, .badge.passed { background: #e6f6ec; color: var(--accent); }
+.badge.matched, .badge.passed { background: #e6f6ec; color: var(--success); }
 .badge.unmatched, .badge.failed { background: #fdf0ec; color: var(--danger); }
 .badge.no_sku, .badge.not_checked { background: #f4f0e6; color: var(--amber); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -276,7 +482,6 @@ tbody tr:hover { background: #fbfcfa; }
 .empty-row { color: var(--ink-soft); text-align: center; padding: 28px; font-size: 13px; }
 
 @media (max-width: 760px) {
-  .masthead { flex-direction: column; align-items: flex-start; }
   .hide-sm { display: none; }
 }
 

@@ -54,6 +54,11 @@ static_sites:
     source_dir: frontend
     build_command: npm run build
     output_dir: dist
+    # The app is now client-side routed (/, /bags, /apparel, /scanner) —
+    # without this, App Platform 404s a direct link or refresh on any path
+    # but "/", since there's no such file in dist/. Same fallback nginx.conf
+    # already does with try_files ... /index.html.
+    catchall_document: index.html
     routes:
       - path: /
     github:

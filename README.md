@@ -3,16 +3,22 @@ Upload a multi-page hangtag PDF (one page per variant) → scan every page's
 printed fields → cross-check the item name against the filename → validate
 every field against the POS masterlist → store the result.
 
-Two independent tag families, each with its own upload panel, history table,
-and CSV (see **Bag hangtag scan** / **Apparel hangtag scan** below):
+The frontend is a small multi-page app, not one long scrolling dashboard: a
+**home page** with three tag-shaped buttons — **Bags**, **Apparel**,
+**Barcode Scanner** — each opening its own dedicated page/URL
+(`/bags`, `/apparel`, `/scanner`), client-side routed with
+[react-router-dom](https://reactrouter.com/) (`frontend/src/App.tsx` /
+`frontend/src/pages/`). Every page keeps its own upload panel, history table,
+and CSV — nothing shared between them except the POS masterlist they all
+validate against:
 
-- **Bags** — `COLOR` / `DEP_DESC` / `SRP` / `ITEM NAME` / `BRD_CODE` / `SUP_CODE`
-- **Apparel** — `DEP_DESC` / `SRP` / `ITEM NAME` / `SIZE` / `COLOR` / `BRD_CODE` / `SUP_CODE`
+- **Bags** (`/bags`) — `COLOR` / `DEP_DESC` / `SRP` / `ITEM NAME` / `BRD_CODE` / `SUP_CODE`
+- **Apparel** (`/apparel`) — `DEP_DESC` / `SRP` / `ITEM NAME` / `SIZE` / `COLOR` / `BRD_CODE` / `SUP_CODE`
   — same checks as bags, plus `SIZE` validated against a SIZE reference CSV
-
-Apparel also has a second, PDF-free way in: **Live apparel barcode check**
-(below) — scan one physical tag's barcode with the browser's camera, type or
-paste the rest of what's printed on it, and check it on the spot.
+- **Barcode Scanner** (`/scanner`) — a PDF-free way to check one physical
+  apparel tag on the spot: scan its barcode with the browser's camera, fill
+  in the rest from the POS masterlist, check it against the physical tag in
+  hand (see **Live apparel barcode check** below)
 
 ```
 hangtag-sku-extractor/
@@ -39,7 +45,13 @@ hangtag-sku-extractor/
 │   │   ├── pos-masterlist-data-tracker.csv  BRD_CODE lookup for masterlist validation
 │   │   └── reference/*.csv                  quarter/month/year date-code + SIZE lookups
 │   └── .dockerignore
-├── frontend/   React + TypeScript + Vite (separate panel/history table per tag family)
+├── frontend/   React + TypeScript + Vite
+│   └── src/
+│       ├── pages/            HomePage + one page per feature (BagsPage, ApparelPage, BarcodeScannerPage)
+│       │                     — PageShell.tsx is the shared "← Home" header/theming frame they all use
+│       ├── components/       the actual upload panels + history tables, unchanged by which page hosts them
+│       ├── icons.tsx         inline line-icons for the three tag families
+│       └── App.tsx           react-router-dom routes: / /bags /apparel /scanner
 ├── deploy/
 │   └── nginx.conf   reverse-proxy + static frontend config — see "Deploying with nginx"
 └── .do/
@@ -77,7 +89,8 @@ npm run dev                              # http://localhost:5173
 ```
 
 The Vite dev server proxies `/api` to the backend, so just open
-<http://localhost:5173> and scan a tag PDF.
+<http://localhost:5173> — pick Bags, Apparel, or Barcode Scanner off the
+home page (or go straight to `/bags`, `/apparel`, `/scanner`) and scan a tag.
 
 The **live barcode check**'s camera (see below) needs `getUserMedia`, which
 browsers only grant on `localhost`/`127.0.0.1` or a real `https://` origin —
@@ -85,6 +98,36 @@ it won't work over plain `http://` on a LAN IP or a non-`localhost`
 hostname. That's already satisfied by `npm run dev` locally and by the
 `https://` deployment paths below (nginx + certbot, or DigitalOcean App
 Platform); the manual barcode text field still works everywhere regardless.
+
+## Frontend pages
+
+`frontend/src/App.tsx` sets up four client-side routes
+([react-router-dom](https://reactrouter.com/)):
+
+| Route      | Page                              | What it does |
+| ---------- | ---------------------------------- | ------------ |
+| `/`        | `pages/HomePage.tsx`               | Three tag-shaped buttons — Bags, Apparel, Barcode Scanner — each its own colour identity (amber / indigo / green), tilted like real hangtags fanned on a table, straightening on hover. |
+| `/bags`    | `pages/BagsPage.tsx`               | `MultiPagePanel` + `PageRecordsTable` — the bag PDF upload flow. |
+| `/apparel` | `pages/ApparelPage.tsx`            | `ApparelPanel` + `ApparelRecordsTable` — the apparel PDF upload flow. |
+| `/scanner` | `pages/BarcodeScannerPage.tsx`     | `LiveApparelScanPanel` + `LiveApparelScanRecordsTable` — the live camera barcode check (see **Live apparel barcode check** below). |
+
+Any unmatched path redirects to `/`. The three feature pages share
+`pages/PageShell.tsx` — a "← Hangtag Checker" link back home plus a section
+header — rather than duplicating that chrome three times; the actual upload
+panels and history tables underneath are the exact same components the
+single-page version used, untouched, just each now living on its own route
+instead of all three stacked on one long page.
+
+**Per-page colour theming, with no component changes:** `PageShell` sets one
+`data-accent="bags" | "apparel" | "scanner"` attribute on its wrapper;
+`styles.css` swaps the `--accent`/`--accent-tint` CSS custom properties for
+everything nested inside that attribute. Buttons' focus rings, dropzone
+hover borders, links, and section headers already read those two variables
+off the cascade, so a whole page re-themes from one attribute — no `if`
+statements, no prop drilling, no per-component variant classes. "Passed"/
+"Failed" badges are deliberately **not** wired to `--accent` (a separate
+fixed `--success` variable instead), so a passing check always reads green
+regardless of which page it's on.
 
 ## Bag hangtag scan
 
@@ -357,7 +400,8 @@ first), shown in the UI as its own persistent, scrollable history table.
 ## Live apparel barcode check
 
 For checking a single physical hangtag on the spot — no PDF, no filename —
-the "Check one hangtag live" panel (under **Apparel** in the UI) has:
+the **Barcode Scanner** page (`/scanner`, its own top-level button on the
+home page — see **Frontend pages** below) has:
 
 1. A **camera barcode scanner**: click "Scan barcode with camera" to open
    the browser's camera (via [`@zxing/browser`](https://github.com/zxing-js/browser),
