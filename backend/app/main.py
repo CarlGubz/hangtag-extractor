@@ -267,7 +267,7 @@ def apparel_masterlist_lookup_endpoint(
 
 @app.get("/api/masterlist")
 def masterlist_status() -> dict:
-    return {"source": settings.pos_masterlist_csv.name, "brand_codes_loaded": masterlist.loaded_count()}
+    return {"source": masterlist.source_name, "brand_codes_loaded": masterlist.loaded_count()}
 
 
 @app.post("/api/masterlist/reload")
@@ -276,7 +276,7 @@ def reload_masterlist() -> dict:
     date_codes.reload()  # same reference_dir holds the quarter/month/year/size CSVs
     size_codes.reload()
     return {
-        "source": settings.pos_masterlist_csv.name,
+        "source": masterlist.source_name,
         "brand_codes_loaded": masterlist.loaded_count(),
         "date_code_reference_loaded": date_codes.loaded(),
         "size_code_reference_loaded": size_codes.loaded(),

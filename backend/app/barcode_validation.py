@@ -3,13 +3,21 @@
 Shared by the multi-page hangtag scan (:mod:`page_validation`), which looks
 up a page's BRD_CODE here to locate the masterlist row it's checked against.
 
-Call :meth:`MasterlistStore.reload` to pick up file changes without
-restarting the server.
+``csv_path`` can be a local file path, or an ``http://``/``https://`` URL —
+e.g. a Google Sheet's "Publish to web" CSV export link — in which case every
+:meth:`reload` re-fetches it, so the reload endpoint (or a restart) always
+picks up whatever is currently published rather than a stale local copy.
+
+Call :meth:`MasterlistStore.reload` to pick up changes without restarting
+the server.
 """
 from __future__ import annotations
 
 import csv
+import io
 import logging
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -24,12 +32,17 @@ class MasterlistStore:
 
     def __init__(
         self,
-        csv_path: Path,
+        csv_path: str,
         brd_code_columns: List[str],
         brand_code_segment_count: int,
         separator: str = "-",
     ) -> None:
-        self.csv_path = Path(csv_path)
+        self.csv_path = str(csv_path)
+        self.is_url = self.csv_path.startswith(("http://", "https://"))
+        # Shown in status responses and "not found in ..." messages — the
+        # bare filename for a local path, the full URL for a remote source
+        # (there's no meaningful "filename" to shorten it to).
+        self.source_name = self.csv_path if self.is_url else Path(self.csv_path).name
         self.brd_code_columns = brd_code_columns
         self.brand_code_segment_count = brand_code_segment_count
         self.separator = separator
@@ -38,35 +51,51 @@ class MasterlistStore:
         self._brd_col: Optional[str] = None
         self.reload()
 
+    def _fetch_text(self) -> Optional[str]:
+        if self.is_url:
+            try:
+                with urllib.request.urlopen(self.csv_path, timeout=15) as resp:
+                    raw = resp.read()
+            except (urllib.error.URLError, OSError) as exc:
+                logger.warning("Could not fetch POS masterlist from %s: %s", self.csv_path, exc)
+                return None
+            return raw.decode("utf-8-sig")
+
+        path = Path(self.csv_path)
+        if not path.exists():
+            logger.warning("POS masterlist not found: %s", path)
+            return None
+        return path.read_text(encoding="utf-8-sig")
+
     def reload(self) -> None:
         index: Dict[str, List[Dict[str, str]]] = {}
         brd_col: Optional[str] = None
-        if not self.csv_path.exists():
-            logger.warning("POS masterlist not found: %s", self.csv_path)
+
+        text = self._fetch_text()
+        if text is None:
             self._index = {}
             self._brd_col = None
             return
 
-        with self.csv_path.open("r", newline="", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            fieldnames = reader.fieldnames or []
-            brd_col = self._detect_column(fieldnames, self.brd_code_columns)
+        reader = csv.DictReader(io.StringIO(text))
+        fieldnames = reader.fieldnames or []
+        brd_col = self._detect_column(fieldnames, self.brd_code_columns)
 
-            if brd_col is None:
-                logger.warning("No BRD_CODE-like column found in %s", self.csv_path.name)
-            else:
-                for row in reader:
-                    code = (row.get(brd_col) or "").strip().upper()
-                    if not code:
-                        continue
-                    clean_row = {(k or "").strip(): (v or "").strip() for k, v in row.items()}
-                    index.setdefault(self._prefix(code), []).append(clean_row)
+        if brd_col is None:
+            logger.warning("No BRD_CODE-like column found in %s", self.source_name)
+        else:
+            for row in reader:
+                code = (row.get(brd_col) or "").strip().upper()
+                if not code:
+                    continue
+                clean_row = {(k or "").strip(): (v or "").strip() for k, v in row.items()}
+                index.setdefault(self._prefix(code), []).append(clean_row)
 
         self._index = index
         self._brd_col = brd_col
         logger.info(
             "Loaded %d brand-code prefixes (BRD_CODE column: %s) from %s",
-            len(index), brd_col, self.csv_path.name,
+            len(index), brd_col, self.source_name,
         )
 
     @staticmethod
@@ -86,7 +115,7 @@ class MasterlistStore:
             return []
         rows = self._index.get(brand_code.strip().upper(), [])
         return [
-            MasterlistMatch(source=self.csv_path.name, brd_code=row.get(self._brd_col, ""), row=row)
+            MasterlistMatch(source=self.source_name, brd_code=row.get(self._brd_col, ""), row=row)
             for row in rows
         ]
 

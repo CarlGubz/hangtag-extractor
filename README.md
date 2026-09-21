@@ -593,7 +593,13 @@ Everything is configurable via env vars (prefix `HT_`) — see
 
 - `HT_DPI` — render resolution for the OCR fallback; raise to 400 for tiny type.
 - `HT_POS_MASTERLIST_CSV` — path to the BRD_CODE lookup file (default
-  `backend/data/pos-masterlist-data-tracker.csv`).
+  `backend/data/pos-masterlist-data-tracker.csv`). Can also be an
+  `http(s)://` URL, re-fetched on every `POST /api/masterlist/reload` (or a
+  restart) instead of read from disk — e.g. a Google Sheet published as CSV
+  (File > Share > Publish to web > pick the tab > CSV). That dialog defaults
+  to an HTML link ending in `/pubhtml`; swap that suffix for
+  `/pub?output=csv` (or re-pick "Comma-separated values (.csv)" in the
+  dialog) to get the CSV link this setting needs.
 - `HT_BRD_CODE_COLUMNS` / `HT_UPRICE_COLUMNS` / `HT_DEPARTMENT_COLUMNS` /
   `HT_COLOR_COLUMNS` / `HT_ITEM_NAME_COLUMNS` / `HT_SUP_CODE_COLUMNS` /
   `HT_SIZE_COLUMNS` — masterlist column names accepted for each looked-up

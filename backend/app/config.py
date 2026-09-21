@@ -46,7 +46,11 @@ class Settings(BaseSettings):
     # --- POS masterlist lookup -----------------------------------------------
     # BRD_CODE (leading segments 1..N of the barcode line, e.g. "U-1205-AGN")
     # locates a row in the POS masterlist CSV — see page_validation.py.
-    pos_masterlist_csv: Path = BASE_DIR / "data" / "pos-masterlist-data-tracker.csv"
+    # A plain string (not Path) so this can also hold an http(s):// URL — a
+    # Path would silently collapse "https://" down to "https:/" — e.g. a
+    # Google Sheet's "Publish to web" CSV export link, re-fetched on every
+    # MasterlistStore.reload() (see barcode_validation.py).
+    pos_masterlist_csv: str = str(BASE_DIR / "data" / "pos-masterlist-data-tracker.csv")
     brd_code_columns: List[str] = ["BRD_CODE", "BRD CODE", "brand_code"]
     brand_code_segment_count: int = 3
     date_code_segment_index: int = 6

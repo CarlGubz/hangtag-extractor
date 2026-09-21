@@ -124,7 +124,7 @@ def validate_page_row(
     if not page.brd_code:
         issues.append("Could not determine BRD_CODE from the barcode line.")
     elif not found:
-        issues.append(f"BRD_CODE '{page.brd_code}' was not found in {masterlist.csv_path.name}.")
+        issues.append(f"BRD_CODE '{page.brd_code}' was not found in {masterlist.source_name}.")
 
     color_match = dep_desc_match = srp_match = item_name_match = sup_code_match = False
 
