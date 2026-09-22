@@ -99,7 +99,7 @@ cd frontend
 npm install
 npm run dev                              # http://localhost:5173
 ```
-
+asd
 The Vite dev server proxies `/api` to the backend, so just open
 <http://localhost:5173> — pick Bags, Apparel, or Barcode Scanner off the
 home page (or go straight to `/bags`, `/apparel`, `/scanner`) and scan a tag.
